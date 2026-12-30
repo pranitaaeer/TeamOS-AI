@@ -1,0 +1,151 @@
+
+import { NextRequest } from "next/server";
+import { z } from "zod";
+import crypto from "crypto";
+import { connectDB } from "@/lib/db";
+import {
+  apiError,
+  apiSuccess,
+  getCurrentUser,
+  getPagination,
+  getWorkspaceAccess,
+  isValidId,
+} from "@/lib/api";
+import WorkspaceMember from "@/models/WorkspaceMember";
+import WorkspaceInvitation from "@/models/WorkspaceInvitation";
+
+const inviteSchema = z.object({
+  email: z.string().email().max(254),
+  role: z.enum(["admin", "member"]).default("member"),
+});
+
+export async function GET(
+  request: NextRequest,
+  { params }: { params: Promise<{ workspaceId: string }> }
+) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return apiError("Unauthorized", 401);
+
+    const { workspaceId } = await params;
+    if (!isValidId(workspaceId)) return apiError("Invalid workspace ID");
+
+    const access = await getWorkspaceAccess(workspaceId, user.id);
+    if (!access) return apiError("Workspace not found", 404);
+
+    await connectDB();
+
+    const { page, limit, skip } = getPagination(
+      request.nextUrl.searchParams
+    );
+
+    const filter = {
+      workspace: workspaceId,
+      status: "active" as const,
+    };
+
+    const [members, total] = await Promise.all([
+      WorkspaceMember.find(filter)
+        .select("user role joinedAt createdAt")
+        .sort({ createdAt: 1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      WorkspaceMember.countDocuments(filter),
+    ]);
+
+    return apiSuccess({
+      members,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    });
+  } catch {
+    return apiError("Failed to fetch team members", 500);
+  }
+}
+
+export async function POST(
+  request: NextRequest,
+  { params }: { params: Promise<{ workspaceId: string }> }
+) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return apiError("Unauthorized", 401);
+
+    const { workspaceId } = await params;
+    if (!isValidId(workspaceId)) return apiError("Invalid workspace ID");
+
+    const access = await getWorkspaceAccess(workspaceId, user.id);
+    if (!access) return apiError("Workspace not found", 404);
+
+    if (!["owner", "admin"].includes(access.role)) {
+      return apiError("You cannot invite members", 403);
+    }
+
+    const body = inviteSchema.safeParse(await request.json());
+    if (!body.success) {
+      return apiError(body.error.issues[0]?.message || "Invalid input");
+    }
+
+    const email = body.data.email.toLowerCase();
+
+    await connectDB();
+
+    const existingMember = await WorkspaceMember.findOne({
+      workspace: workspaceId,
+      status: "active",
+    });
+
+    // Do not create a membership using an email as a user ID.
+    // Better Auth user IDs are created only after account registration.
+    const existingInvite = await WorkspaceInvitation.findOne({
+      workspace: workspaceId,
+      email,
+      status: "pending",
+      expiresAt: { $gt: new Date() },
+    });
+
+    if (existingInvite) {
+      return apiError("An active invitation already exists", 409);
+    }
+
+    const rawToken = crypto.randomBytes(32).toString("hex");
+    const tokenHash = crypto
+      .createHash("sha256")
+      .update(rawToken)
+      .digest("hex");
+
+    const invitation = await WorkspaceInvitation.create({
+      workspace: workspaceId,
+      email,
+      role: body.data.role,
+      tokenHash,
+      invitedBy: user.id,
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    });
+
+    const inviteUrl = `${
+      process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"
+    }/invite/${rawToken}`;
+
+    return apiSuccess(
+      {
+        invitation: {
+          id: invitation._id,
+          email: invitation.email,
+          role: invitation.role,
+          expiresAt: invitation.expiresAt,
+        },
+        inviteUrl,
+        message: "Invitation created. Configure an email provider to deliver this link.",
+      },
+      201
+    );
+  } catch {
+    return apiError("Failed to create invitation", 500);
+  }
+}

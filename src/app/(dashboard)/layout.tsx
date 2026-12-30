@@ -1,36 +1,23 @@
-"use client";
 
-import { Suspense, useState } from "react";
-import AppSidebar from "@/components/dashboard/app-sidebar";
-import AppHeader from "@/components/dashboard/app-header";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import type { ReactNode } from "react";
 
-export default function DashboardLayout({
+import { auth } from "@/lib/auth";
+import DashboardShell from "@/components/dashboard/dashboard-shell";
+
+export default async function DashboardLayout({
   children,
 }: {
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const session = await auth.api.getSession({
+    headers: await headers(),
+  });
 
-  return (
-    <div className="min-h-screen bg-background">
-      <Suspense
-        fallback={
-          <div className="fixed left-0 top-0 z-40 hidden h-screen w-[260px] bg-[#0d0e14] lg:block" />
-        }
-      >
-        <AppSidebar
-          open={sidebarOpen}
-          onClose={() => setSidebarOpen(false)}
-        />
-      </Suspense>
+  if (!session) {
+    redirect("/login");
+  }
 
-      <div className="lg:pl-65">
-        <AppHeader onMenuClick={() => setSidebarOpen(true)} />
-
-        <main className="min-h-screen p-4 sm:p-6 lg:p-8">
-          {children}
-        </main>
-      </div>
-    </div>
-  );
+  return <DashboardShell>{children}</DashboardShell>;
 }

@@ -1,5 +1,7 @@
 'use client'
 
+import { authClient } from "@/lib/auth-client";
+import { useRouter } from "next/navigation";
 import {
   ArrowUpRight,
   ArrowRight,
@@ -145,6 +147,7 @@ function SectionHeading({
   description?: string;
   action?: string;
 }) {
+
   return (
     <div className="mb-5 flex items-center justify-between gap-3">
       <div>
@@ -164,7 +167,14 @@ function SectionHeading({
 
 export default function DashboardPage() {
 
+const router = useRouter();
 const [createMenuOpen, setCreateMenuOpen] = useState(false);
+
+const handleLogout = async () => {
+  await authClient.signOut();
+  router.replace("/login");
+  router.refresh();
+};
 
   return (
     <div className="space-y-8">
