@@ -8,7 +8,7 @@ export interface ITask extends Document {
   description: string;
   status: "todo" | "in-progress" | "in-review" | "completed";
   priority: "low" | "medium" | "high" | "urgent";
-  assignedTo?: string;
+  assignedTo?: string | null | undefined;
   createdBy: string;
   dueDate?: Date;
   labels: string[];
@@ -16,6 +16,7 @@ export interface ITask extends Document {
     title: string;
     completed: boolean;
   }[];
+  dependsOn: mongoose.Types.ObjectId[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -87,6 +88,13 @@ const taskSchema = new Schema<ITask>(
           type: Boolean,
           default: false,
         },
+      },
+    ],
+
+    dependsOn: [
+      {
+        type: Schema.Types.ObjectId,
+        ref: "Task",
       },
     ],
   },

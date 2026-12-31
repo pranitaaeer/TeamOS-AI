@@ -1,4 +1,4 @@
-
+import { del } from "@vercel/blob";
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import {
@@ -90,6 +90,7 @@ export async function PATCH(
   }
 }
 
+
 export async function DELETE(
   _request: NextRequest,
   { params }: { params: Promise<{ documentId: string }> }
@@ -120,6 +121,9 @@ export async function DELETE(
       return apiError("You cannot delete this document", 403);
     }
 
+    // Delete file first. Keep metadata if storage deletion fails.
+    await del(document.storageKey);
+
     await document.deleteOne();
 
     return apiSuccess({ message: "Document deleted successfully" });
@@ -127,3 +131,4 @@ export async function DELETE(
     return apiError("Failed to delete document", 500);
   }
 }
+

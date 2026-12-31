@@ -8,6 +8,9 @@ import { connectDB } from "@/lib/db";
 import WorkspaceMember from "@/models/WorkspaceMember";
 import Project from "@/models/Project";
 
+import { logActivity } from "@/lib/activity";
+import { createNotification } from "@/lib/notifications";
+
 export const runtime = "nodejs";
 
 export async function POST(request: NextRequest) {
@@ -25,7 +28,16 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
 
-    const { workspaceId, name, description, status, priority, startDate, dueDate, members } = body;
+    const {
+      workspaceId,
+      name,
+      description,
+      status,
+      priority,
+      startDate,
+      dueDate,
+      members,
+    } = body;
 
     if (!workspaceId || !mongoose.isValidObjectId(workspaceId)) {
       return NextResponse.json(
@@ -56,7 +68,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const validStatuses = ["planning", "active", "on-hold", "completed"];
+    const validStatuses = [
+      "planning",
+      "active",
+      "on-hold",
+      "completed",
+    ];
+
     const validPriorities = ["low", "medium", "high", "urgent"];
 
     if (status && !validStatuses.includes(status)) {
@@ -73,7 +91,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const projectMembers = Array.isArray(members) ? members : [];
+    const projectMembers = Array.isArray(members)
+      ? [...new Set(members)]
+      : [];
 
     if (projectMembers.length > 0) {
       const validMembers = await WorkspaceMember.countDocuments({
@@ -82,9 +102,12 @@ export async function POST(request: NextRequest) {
         status: "active",
       });
 
-      if (validMembers !== new Set(projectMembers).size) {
+      if (validMembers !== projectMembers.length) {
         return NextResponse.json(
-          { message: "One or more project members are not active workspace members" },
+          {
+            message:
+              "One or more project members are not active workspace members",
+          },
           { status: 400 }
         );
       }
@@ -101,6 +124,37 @@ export async function POST(request: NextRequest) {
       members: projectMembers,
       createdBy: session.user.id,
     });
+
+    // Activity log
+    await logActivity({
+      workspaceId: project.workspace.toString(),
+      userId: session.user.id,
+      action: "created",
+      entityType: "project",
+      entityId: project._id.toString(),
+      description: `Created project ${project.name}`,
+    });
+
+    // Notify workspace members
+    const workspaceMembers = await WorkspaceMember.find({
+      workspace: project.workspace,
+      status: "active",
+      user: { $ne: session.user.id },
+    }).select("user");
+
+    await Promise.allSettled(
+      workspaceMembers.map((member) =>
+        createNotification({
+          recipient: member.user,
+          workspaceId: project.workspace.toString(),
+          sender: session.user.id,
+          title: "New project created",
+          message: `${project.name} was added to your workspace.`,
+          type: "project",
+          link: `/projects/${project._id}`,
+        })
+      )
+    );
 
     return NextResponse.json(
       {
@@ -132,7 +186,8 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const workspaceId = request.nextUrl.searchParams.get("workspaceId");
+    const workspaceId =
+      request.nextUrl.searchParams.get("workspaceId");
 
     if (!workspaceId || !mongoose.isValidObjectId(workspaceId)) {
       return NextResponse.json(

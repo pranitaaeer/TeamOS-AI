@@ -8,6 +8,8 @@ import { connectDB } from "@/lib/db";
 import Task from "@/models/Task";
 import Project from "@/models/Project";
 import WorkspaceMember from "@/models/WorkspaceMember";
+import { logActivity } from "@/lib/activity";
+import { createNotification } from "@/lib/notifications";
 
 export const runtime = "nodejs";
 
@@ -121,6 +123,38 @@ export async function POST(request: NextRequest) {
       labels: Array.isArray(labels) ? labels : [],
       subtasks: Array.isArray(subtasks) ? subtasks : [],
     });
+
+    // Log task creation
+    await logActivity({
+      workspaceId: task.workspace.toString(),
+      userId: session.user.id,
+      action: "created",
+      entityType: "task",
+      entityId: task._id.toString(),
+      description: `Created task ${task.title}`,
+    });
+
+    // Notify assignee
+    if (task.assignedTo && task.assignedTo !== session.user.id) {
+      await createNotification({
+        recipient: task.assignedTo,
+        workspaceId: task.workspace.toString(),
+        sender: session.user.id,
+        title: "New task assigned",
+        message: `You have been assigned "${task.title}".`,
+        type: "task",
+        link: `/tasks/${task._id}`,
+      });
+
+      await logActivity({
+        workspaceId: task.workspace.toString(),
+        userId: session.user.id,
+        action: "assigned",
+        entityType: "task",
+        entityId: task._id.toString(),
+        description: `Assigned ${task.title} to a team member`,
+      });
+    }
 
     return NextResponse.json(
       {

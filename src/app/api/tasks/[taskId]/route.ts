@@ -7,6 +7,8 @@ import { auth } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import Task from "@/models/Task";
 import WorkspaceMember from "@/models/WorkspaceMember";
+import { logActivity } from "@/lib/activity";
+import { createNotification } from "@/lib/notifications";
 
 export const runtime = "nodejs";
 
@@ -80,10 +82,7 @@ export async function GET(
   }
 }
 
-export async function PATCH(
-  request: NextRequest,
-  { params }: RouteContext
-) {
+export async function PATCH(request: NextRequest, { params }: RouteContext) {
   try {
     const session = await auth.api.getSession({
       headers: await headers(),
@@ -107,38 +106,67 @@ export async function PATCH(
 
     await connectDB();
 
-    const access = await getTaskAccess(taskId, session.user.id);
+    const task = await Task.findById(taskId);
 
-    if (!access) {
+    if (!task) {
       return NextResponse.json(
         { message: "Task not found" },
         { status: 404 }
       );
     }
 
-    const body = await request.json();
-    const updates: Record<string, unknown> = {};
+    const membership = await WorkspaceMember.findOne({
+      workspace: task.workspace,
+      user: session.user.id,
+      status: "active",
+    });
 
-    if (body.title !== undefined) {
-      if (
-        typeof body.title !== "string" ||
-        !body.title.trim() ||
-        body.title.trim().length > 200
-      ) {
+    if (!membership) {
+      return NextResponse.json(
+        { message: "You are not a member of this workspace" },
+        { status: 403 }
+      );
+    }
+
+    const body = await request.json();
+
+    const allowedFields = [
+      "title",
+      "description",
+      "status",
+      "priority",
+      "assignedTo",
+      "dueDate",
+      "labels",
+      "subtasks",
+    ];
+
+    if (!Object.keys(body).some((key) => allowedFields.includes(key))) {
+      return NextResponse.json(
+        { message: "No valid fields provided" },
+        { status: 400 }
+      );
+    }
+
+    const previousStatus = task.status;
+    const previousAssignee = task.assignedTo?.toString() || null;
+
+    if ("title" in body) {
+      if (typeof body.title !== "string" || !body.title.trim()) {
         return NextResponse.json(
-          { message: "Task title must be between 1 and 200 characters" },
+          { message: "Valid task title is required" },
           { status: 400 }
         );
       }
 
-      updates.title = body.title.trim();
+      task.title = body.title.trim();
     }
 
-    if (body.description !== undefined) {
-      updates.description = String(body.description).trim();
+    if ("description" in body) {
+      task.description = body.description?.trim() || "";
     }
 
-    if (body.status !== undefined) {
+    if ("status" in body) {
       if (!statuses.includes(body.status)) {
         return NextResponse.json(
           { message: "Invalid task status" },
@@ -146,10 +174,10 @@ export async function PATCH(
         );
       }
 
-      updates.status = body.status;
+      task.status = body.status;
     }
 
-    if (body.priority !== undefined) {
+    if ("priority" in body) {
       if (!priorities.includes(body.priority)) {
         return NextResponse.json(
           { message: "Invalid task priority" },
@@ -157,15 +185,22 @@ export async function PATCH(
         );
       }
 
-      updates.priority = body.priority;
+      task.priority = body.priority;
     }
 
-    if (body.assignedTo !== undefined) {
+    if ("assignedTo" in body) {
       if (body.assignedTo === null || body.assignedTo === "") {
-        updates.assignedTo = null;
+        task.assignedTo = undefined;
       } else {
+        if (typeof body.assignedTo !== "string") {
+          return NextResponse.json(
+            { message: "Invalid assignee" },
+            { status: 400 }
+          );
+        }
+
         const assignee = await WorkspaceMember.findOne({
-          workspace: access.task.workspace,
+          workspace: task.workspace,
           user: body.assignedTo,
           status: "active",
         });
@@ -177,49 +212,107 @@ export async function PATCH(
           );
         }
 
-        updates.assignedTo = body.assignedTo;
+        task.assignedTo = body.assignedTo;
       }
     }
 
-    if (body.dueDate !== undefined) {
-      updates.dueDate = body.dueDate || null;
+    if ("dueDate" in body) {
+      if (body.dueDate === null || body.dueDate === "") {
+        task.dueDate = undefined;
+      } else {
+        const date = new Date(body.dueDate);
+
+        if (Number.isNaN(date.getTime())) {
+          return NextResponse.json(
+            { message: "Invalid due date" },
+            { status: 400 }
+          );
+        }
+
+        task.dueDate = date;
+      }
     }
 
-    if (body.labels !== undefined) {
-      if (!Array.isArray(body.labels) || body.labels.some((label: unknown) => typeof label !== "string")) {
+    if ("labels" in body) {
+      if (!Array.isArray(body.labels)) {
         return NextResponse.json(
-          { message: "Labels must be an array of strings" },
+          { message: "Labels must be an array" },
           { status: 400 }
         );
       }
 
-      updates.labels = body.labels;
+      task.labels = body.labels;
     }
 
-    if (body.subtasks !== undefined) {
-      if (
-        !Array.isArray(body.subtasks) ||
-        body.subtasks.some(
-          (subtask: { title?: unknown; completed?: unknown }) =>
-            typeof subtask.title !== "string" ||
-            (subtask.completed !== undefined &&
-              typeof subtask.completed !== "boolean")
-        )
-      ) {
+    if ("subtasks" in body) {
+      if (!Array.isArray(body.subtasks)) {
         return NextResponse.json(
-          { message: "Invalid subtasks" },
+          { message: "Subtasks must be an array" },
           { status: 400 }
         );
       }
 
-      updates.subtasks = body.subtasks;
+      task.subtasks = body.subtasks;
     }
 
-    const task = await Task.findByIdAndUpdate(
-      taskId,
-      { $set: updates },
-      { new: true, runValidators: true }
-    );
+    await task.save();
+
+    const currentAssignee = task.assignedTo?.toString() || null;
+
+    const activities = [
+      logActivity({
+        workspaceId: task.workspace.toString(),
+        userId: session.user.id,
+        action: "updated",
+        entityType: "task",
+        entityId: task._id.toString(),
+        description: `Updated task ${task.title}`,
+      }),
+    ];
+
+    if (previousStatus !== task.status) {
+      activities.push(
+        logActivity({
+          workspaceId: task.workspace.toString(),
+          userId: session.user.id,
+          action: "updated",
+          entityType: "task",
+          entityId: task._id.toString(),
+          description: `Changed task status to ${task.status}`,
+        })
+      );
+    }
+
+    if (
+      currentAssignee &&
+      currentAssignee !== previousAssignee &&
+      currentAssignee !== session.user.id
+    ) {
+      activities.push(
+        logActivity({
+          workspaceId: task.workspace.toString(),
+          userId: session.user.id,
+          action: "assigned",
+          entityType: "task",
+          entityId: task._id.toString(),
+          description: `Assigned ${task.title} to a team member`,
+        })
+      );
+
+      activities.push(
+        createNotification({
+          recipient: currentAssignee,
+          workspaceId: task.workspace.toString(),
+          sender: session.user.id,
+          title: "Task assigned to you",
+          message: `You have been assigned "${task.title}".`,
+          type: "task",
+          link: `/tasks/${task._id}`,
+        })
+      );
+    }
+
+    await Promise.allSettled(activities);
 
     return NextResponse.json({
       message: "Task updated successfully",
