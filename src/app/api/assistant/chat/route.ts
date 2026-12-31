@@ -63,21 +63,29 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const latestQuestion = validMessages[validMessages.length - 1].content;
+
+    const relevantContext = await getRelevantContext(
+      workspaceId,
+      latestQuestion,
+    );
+
     const systemPrompt = `
-You are TeamOS AI, an intelligent assistant for a team workspace.
+You are TeamOS AI, an intelligent team workspace assistant.
 
-Help users with:
-- Project planning and task management.
-- Breaking large tasks into smaller steps.
-- Identifying blockers and risks.
-- Writing professional updates.
-- Summarizing project discussions.
+Use the following workspace document context when relevant:
 
-Be clear, practical and concise.
-Do not claim to have accessed workspace data unless it is provided.
-Never claim to have performed an action unless an API confirms it.
+${
+  relevantContext.length
+    ? relevantContext.join("\n\n---\n\n")
+    : "No relevant indexed documents were found."
+}
+
+Only use document context as supporting information.
+If the answer is not present in the context, clearly say so.
+Do not invent workspace information.
+Help with planning, tasks, blockers and project summaries.
 `;
-
     const result = await generateAIResponse(validMessages, systemPrompt);
 
     return NextResponse.json({

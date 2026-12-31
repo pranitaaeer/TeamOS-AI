@@ -5,12 +5,17 @@ const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
 });
 
-export async function generateEmbedding(text: string) {
+
+export async function generateEmbedding(
+  text: string,
+  taskType: "RETRIEVAL_DOCUMENT" | "RETRIEVAL_QUERY" =
+    "RETRIEVAL_DOCUMENT"
+) {
   const response = await ai.models.embedContent({
     model: "gemini-embedding-001",
     contents: text,
     config: {
-      taskType: "RETRIEVAL_DOCUMENT",
+      taskType,
       outputDimensionality: 768,
     },
   });
@@ -18,11 +23,12 @@ export async function generateEmbedding(text: string) {
   const values = response.embeddings?.[0]?.values;
 
   if (!values?.length) {
-    throw new Error("Failed to generate document embedding");
+    throw new Error("Failed to generate embedding");
   }
 
   return values;
 }
+
 
 export function splitIntoChunks(
   text: string,

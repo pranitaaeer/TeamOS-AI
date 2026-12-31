@@ -10,6 +10,7 @@ import {
 } from "@/lib/api";
 import { connectDB } from "@/lib/db";
 import DocumentModel from "@/models/Document";
+import { broadcastWorkspaceEvent } from "@/lib/pusher";
 
 const updateSchema = z.object({
   name: z.string().trim().min(1).max(255).optional(),
@@ -125,6 +126,14 @@ export async function DELETE(
     await del(document.storageKey);
 
     await document.deleteOne();
+
+    await broadcastWorkspaceEvent(
+      document.workspace.toString(),
+      "document.deleted",
+      {
+        documentId: document._id.toString(),
+      }
+    );
 
     return apiSuccess({ message: "Document deleted successfully" });
   } catch {

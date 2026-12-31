@@ -8,6 +8,7 @@ import { connectDB } from "@/lib/db";
 import Task from "@/models/Task";
 import TaskComment from "@/models/TaskComment";
 import WorkspaceMember from "@/models/WorkspaceMember";
+import { broadcastWorkspaceEvent } from "@/lib/pusher";
 
 interface RouteContext {
   params: Promise<{
@@ -96,6 +97,15 @@ export async function PATCH(
     comment.editedAt = new Date();
 
     await comment.save();
+
+    await broadcastWorkspaceEvent(
+      task.workspace.toString(),
+      "comment.updated",
+      {
+        taskId: task._id.toString(),
+        commentId: comment._id.toString(),
+      }
+    );
 
     return NextResponse.json({
       message: "Comment updated successfully",
@@ -188,6 +198,15 @@ export async function DELETE(
     }
 
     await comment.deleteOne();
+
+    await broadcastWorkspaceEvent(
+      task.workspace.toString(),
+      "comment.deleted",
+      {
+        taskId: task._id.toString(),
+        commentId: comment._id.toString(),
+      }
+    );
 
     return NextResponse.json({
       message: "Comment deleted successfully",

@@ -57,7 +57,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const queryEmbedding = await generateEmbedding(query);
+    const queryEmbedding = await generateEmbedding(
+  query,
+  "RETRIEVAL_QUERY"
+);
 
     const chunks = await KnowledgeChunk.find({
       workspace: workspaceId,

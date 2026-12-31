@@ -7,6 +7,7 @@ import {
   getWorkspaceAccess,
   isValidId,
 } from "@/lib/api";
+import { broadcastWorkspaceEvent } from "@/lib/pusher";
 import WorkspaceMember from "@/models/WorkspaceMember";
 
 export async function PATCH(
@@ -48,6 +49,14 @@ export async function PATCH(
     );
 
     if (!member) return apiError("Member not found", 404);
+
+    await broadcastWorkspaceEvent(
+      workspaceId,
+      "member.updated",
+      {
+        memberId: member._id.toString(),
+      }
+    );
 
     return apiSuccess(member);
   } catch {
@@ -93,6 +102,14 @@ export async function DELETE(
 
     member.status = "removed";
     await member.save();
+
+    await broadcastWorkspaceEvent(
+      workspaceId,
+      "member.removed",
+      {
+        memberId: member._id.toString(),
+      }
+    );
 
     return apiSuccess({ message: "Member removed successfully" });
   } catch {

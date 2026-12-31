@@ -2,7 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { headers } from "next/headers";
 import mongoose from "mongoose";
-
+import { broadcastWorkspaceEvent } from "@/lib/pusher";
 import { auth } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import Task from "@/models/Task";
@@ -256,6 +256,16 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
     }
 
     await task.save();
+  
+await broadcastWorkspaceEvent(
+  task.workspace.toString(),
+  "task.updated",
+  {
+    taskId: task._id.toString(),
+    status: task.status,
+  }
+);
+
 
     const currentAssignee = task.assignedTo?.toString() || null;
 
@@ -374,6 +384,15 @@ export async function DELETE(
         { status: 403 }
       );
     }
+
+
+await broadcastWorkspaceEvent(
+  access.task.workspace.toString(),
+  "task.deleted",
+  {
+    taskId: access.task._id.toString(),
+  }
+);
 
     await access.task.deleteOne();
 

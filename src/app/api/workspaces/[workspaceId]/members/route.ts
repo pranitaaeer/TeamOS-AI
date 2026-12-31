@@ -1,5 +1,5 @@
 
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import crypto from "crypto";
 import { connectDB } from "@/lib/db";
@@ -11,8 +11,10 @@ import {
   getWorkspaceAccess,
   isValidId,
 } from "@/lib/api";
+import Workspace from "@/models/Workspace";
 import WorkspaceMember from "@/models/WorkspaceMember";
 import WorkspaceInvitation from "@/models/WorkspaceInvitation";
+import { sendWorkspaceInvitation } from "@/lib/email";
 
 const inviteSchema = z.object({
   email: z.string().email().max(254),
@@ -87,6 +89,7 @@ export async function POST(
     }
 
     const body = inviteSchema.safeParse(await request.json());
+
     if (!body.success) {
       return apiError(body.error.issues[0]?.message || "Invalid input");
     }
@@ -95,13 +98,12 @@ export async function POST(
 
     await connectDB();
 
-    const existingMember = await WorkspaceMember.findOne({
-      workspace: workspaceId,
-      status: "active",
-    });
+    const workspace = await Workspace.findById(workspaceId).select("name");
 
-    // Do not create a membership using an email as a user ID.
-    // Better Auth user IDs are created only after account registration.
+    if (!workspace) {
+      return apiError("Workspace not found", 404);
+    }
+
     const existingInvite = await WorkspaceInvitation.findOne({
       workspace: workspaceId,
       email,
@@ -114,6 +116,7 @@ export async function POST(
     }
 
     const rawToken = crypto.randomBytes(32).toString("hex");
+
     const tokenHash = crypto
       .createHash("sha256")
       .update(rawToken)
@@ -128,24 +131,41 @@ export async function POST(
       expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
     });
 
-    const inviteUrl = `${
+    const appUrl = (
       process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"
-    }/invite/${rawToken}`;
+    ).replace(/\/$/, "");
 
-    return apiSuccess(
-      {
-        invitation: {
-          id: invitation._id,
-          email: invitation.email,
-          role: invitation.role,
-          expiresAt: invitation.expiresAt,
-        },
-        inviteUrl,
-        message: "Invitation created. Configure an email provider to deliver this link.",
-      },
-      201
-    );
-  } catch {
+    const inviteUrl = `${appUrl}/invite/${rawToken}`;
+
+    
+let emailSent = false;
+
+try {
+  await sendWorkspaceInvitation({
+    email: invitation.email,
+    workspaceName: workspace.name,
+    inviteUrl,
+    inviterName: user.name || "TeamOS AI User",
+  });
+
+  emailSent = true;
+} catch (error) {
+  console.error("Invitation email error:", error);
+}
+
+return NextResponse.json({
+  message: emailSent
+    ? "Invitation sent successfully"
+    : "Invitation created, but email could not be sent",
+  invitation,
+  inviteUrl,
+  emailSent,
+});
+
+
+   
+  } catch (error) {
+    console.error("Create invitation error:", error);
     return apiError("Failed to create invitation", 500);
   }
 }

@@ -8,6 +8,7 @@ import { connectDB } from "@/lib/db";
 import Task from "@/models/Task";
 import TaskComment from "@/models/TaskComment";
 import WorkspaceMember from "@/models/WorkspaceMember";
+import { broadcastWorkspaceEvent } from "@/lib/pusher";
 
 interface RouteContext {
   params: Promise<{ taskId: string }>;
@@ -133,6 +134,16 @@ export async function POST(
       user: session.user.id,
       content,
     });
+
+
+await broadcastWorkspaceEvent(
+  comment.workspace.toString(),
+  "comment.created",
+  {
+    taskId: comment.task.toString(),
+    commentId: comment._id.toString(),
+  }
+);
 
     return NextResponse.json(
       {

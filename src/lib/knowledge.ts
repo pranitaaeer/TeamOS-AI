@@ -6,7 +6,10 @@ export async function getRelevantContext(
   workspaceId: string,
   query: string
 ) {
-  const queryEmbedding = await generateEmbedding(query);
+  const queryEmbedding = await generateEmbedding(
+  query,
+  "RETRIEVAL_QUERY"
+);
 
   const chunks = await KnowledgeChunk.find({
     workspace: workspaceId,

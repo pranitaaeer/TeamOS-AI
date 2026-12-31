@@ -11,6 +11,7 @@ import WorkspaceInvitation from "@/models/WorkspaceInvitation";
 import WorkspaceMember from "@/models/WorkspaceMember";
 import { logActivity } from "@/lib/activity";
 import { createNotification } from "@/lib/notifications";
+import { broadcastWorkspaceEvent } from "@/lib/pusher";
 
 export async function POST(request: NextRequest) {
   try {
@@ -48,7 +49,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Reactivate an old removed membership instead of inserting a duplicate.
-    await WorkspaceMember.findOneAndUpdate(
+    const member = await WorkspaceMember.findOneAndUpdate(
       {
         workspace: invitation.workspace,
         user: user.id,
@@ -88,6 +89,18 @@ export async function POST(request: NextRequest) {
       // Membership is harmlessly idempotent; another request consumed invite.
       return apiError("This invitation has already been used", 409);
     }
+
+    if (!member) {
+      return apiError("Failed to add workspace member", 500);
+    }
+
+    await broadcastWorkspaceEvent(
+      invitation.workspace.toString(),
+      "member.added",
+      {
+        memberId: member._id.toString(),
+      }
+    );
 
     await logActivity({
       workspaceId: invitation.workspace.toString(),

@@ -10,6 +10,7 @@ import Project from "@/models/Project";
 import WorkspaceMember from "@/models/WorkspaceMember";
 import { logActivity } from "@/lib/activity";
 import { createNotification } from "@/lib/notifications";
+import { broadcastWorkspaceEvent } from "@/lib/pusher";
 
 export const runtime = "nodejs";
 
@@ -123,6 +124,16 @@ export async function POST(request: NextRequest) {
       labels: Array.isArray(labels) ? labels : [],
       subtasks: Array.isArray(subtasks) ? subtasks : [],
     });
+
+
+await broadcastWorkspaceEvent(
+  task.workspace.toString(),
+  "task.created",
+  {
+    taskId: task._id.toString(),
+    title: task.title,
+  }
+);
 
     // Log task creation
     await logActivity({

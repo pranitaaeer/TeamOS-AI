@@ -9,6 +9,7 @@ import {
   isValidId,
 } from "@/lib/api";
 import { connectDB } from "@/lib/db";
+import { broadcastWorkspaceEvent } from "@/lib/pusher";
 import Meeting from "@/models/Meeting";
 import WorkspaceMember from "@/models/WorkspaceMember";
 
@@ -123,6 +124,14 @@ export async function PATCH(
     Object.assign(meeting, updates);
     await meeting.save();
 
+    await broadcastWorkspaceEvent(
+      meeting.workspace.toString(),
+      "meeting.updated",
+      {
+        meetingId: meeting._id.toString(),
+      }
+    );
+
     return apiSuccess(meeting);
   } catch {
     return apiError("Failed to update meeting", 500);
@@ -150,6 +159,14 @@ export async function DELETE(
     }
 
     await result.meeting.deleteOne();
+
+    await broadcastWorkspaceEvent(
+      result.meeting.workspace.toString(),
+      "meeting.deleted",
+      {
+        meetingId: result.meeting._id.toString(),
+      }
+    );
 
     return apiSuccess({ message: "Meeting deleted successfully" });
   } catch {

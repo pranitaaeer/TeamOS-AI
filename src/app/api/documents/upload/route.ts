@@ -13,7 +13,9 @@ import { connectDB } from "@/lib/db";
 import DocumentModel from "@/models/Document";
 import Project from "@/models/Project";
 import { logActivity } from "@/lib/activity";
-
+import { extractDocumentText } from "@/lib/document-extractor";
+import { indexDocumentText } from "@/lib/index-document";
+import { broadcastWorkspaceEvent } from "@/lib/pusher";
 import crypto from "node:crypto";
 
 export const runtime = "nodejs";
@@ -118,6 +120,14 @@ export async function POST(request: NextRequest) {
       project: projectId || null,
     });
 
+    await broadcastWorkspaceEvent(
+      document.workspace.toString(),
+      "document.uploaded",
+      {
+        documentId: document._id.toString(),
+      }
+    );
+
     await logActivity({
       workspaceId,
       userId: user.id,
@@ -126,7 +136,36 @@ export async function POST(request: NextRequest) {
       entityId: document._id.toString(),
       description: `Uploaded ${document.name}`,
     });
+    let indexing = {
+  status: "skipped",
+  chunksIndexed: 0,
+};
 
+try {
+  const extracted = await extractDocumentText(
+    Buffer.from(await file.arrayBuffer()),
+    file.name,
+    file.type
+  );
+
+  const result = await indexDocumentText({
+    workspaceId: workspaceId.toString(),
+    documentId: document._id.toString(),
+    text: extracted.text,
+  });
+
+  indexing = {
+    status: extracted.truncated ? "truncated" : "completed",
+    chunksIndexed: result.chunksIndexed,
+  };
+} catch (error) {
+  console.error("Document indexing error:", error);
+
+  indexing = {
+    status: "failed",
+    chunksIndexed: 0,
+  };
+}
     return apiSuccess(document, 201);
   } catch {
     // Avoid leaving an orphaned blob if metadata creation failed.

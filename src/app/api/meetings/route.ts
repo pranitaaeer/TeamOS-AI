@@ -12,6 +12,7 @@ import {
 import { connectDB } from "@/lib/db";
 import Meeting from "@/models/Meeting";
 import WorkspaceMember from "@/models/WorkspaceMember";
+import { broadcastWorkspaceEvent } from "@/lib/pusher";
 
 const createMeetingSchema = z.object({
   workspaceId: z.string(),
@@ -120,6 +121,14 @@ export async function POST(request: NextRequest) {
       agenda: data.agenda,
       createdBy: user.id,
     });
+
+    await broadcastWorkspaceEvent(
+      meeting.workspace.toString(),
+      "meeting.created",
+      {
+        meetingId: meeting._id.toString(),
+      }
+    );
 
     return apiSuccess(meeting, 201);
   } catch {
