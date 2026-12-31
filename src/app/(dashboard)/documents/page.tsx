@@ -60,7 +60,7 @@ async function uploadDocument(file: File, workspaceId: string) {
     throw new Error(result.message || "Upload failed");
   }
 
-  return result.document ?? result.data ?? result;
+  return result.document ?? result.data?.document ?? result.data ?? result;
 }
 
 export default function DocumentsPage() {
@@ -87,7 +87,7 @@ export default function DocumentsPage() {
       throw new Error(result.message || "Failed to fetch documents");
     }
 
-    setDocuments(result.documents ?? []);
+    setDocuments(result.data?.documents ?? result.documents ?? []);
   }, []);
 
   useEffect(() => {
@@ -103,7 +103,8 @@ export default function DocumentsPage() {
           throw new Error(result.message || "Failed to fetch workspaces");
         }
 
-        const items: Workspace[] = result.workspaces ?? [];
+        const items: Workspace[] =
+          result.workspaces ?? result.data?.workspaces ?? [];
 
         setWorkspaces(items);
 
@@ -157,6 +158,7 @@ export default function DocumentsPage() {
       );
     } finally {
       setUploading(false);
+
       if (inputRef.current) {
         inputRef.current.value = "";
       }
@@ -330,7 +332,10 @@ export default function DocumentsPage() {
         <div className="divide-y divide-white/[0.05]">
           {loading ? (
             <div className="flex justify-center p-12">
-              <Loader2 className="animate-spin text-violet-400" size={25} />
+              <Loader2
+                className="animate-spin text-violet-400"
+                size={25}
+              />
             </div>
           ) : filtered.length > 0 ? (
             filtered.map((doc) => {

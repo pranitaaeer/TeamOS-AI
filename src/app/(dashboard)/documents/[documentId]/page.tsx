@@ -2,88 +2,244 @@
 "use client";
 
 import { useParams, useRouter } from "next/navigation";
-import { useState } from "react";
-import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
 import {
   ArrowLeft,
   FileText,
   Download,
-  Share2,
   Star,
-  MoreHorizontal,
   MessageSquare,
   Clock3,
   User,
   FolderKanban,
-  Search,
-  Send,
   Paperclip,
 } from "lucide-react";
 
-const documentData = {
-  name: "Product Requirements Document.pdf",
-  type: "PDF Document",
-  size: "2.4 MB",
-  updated: "December 28, 2026",
-  owner: "Alex Morgan",
-  project: "Website Redesign",
-  description:
-    "Product requirements, goals, user stories and functional specifications for the upcoming product release.",
+type DocumentItem = {
+  _id: string;
+  name: string;
+  description?: string;
+  fileUrl?: string;
+  fileType: string;
+  fileSize: number;
+  uploadedBy: string;
+  project?: string | null;
+  isStarred: boolean;
+  createdAt: string;
+  updatedAt: string;
 };
 
-const initialComments = [
-  {
-    id: 1,
-    name: "Sarah Chen",
-    initials: "SC",
-    message: "The user flow section looks good. We should add the mobile experience as well.",
-    time: "2 hours ago",
-  },
-  {
-    id: 2,
-    name: "James Wilson",
-    initials: "JW",
-    message: "I will review the technical requirements before implementation.",
-    time: "Yesterday",
-  },
-];
+function formatFileSize(bytes: number) {
+  if (!bytes) return "0 Bytes";
+
+  const sizes = ["Bytes", "KB", "MB", "GB"];
+  const index = Math.floor(Math.log(bytes) / Math.log(1024));
+
+  return `${(bytes / Math.pow(1024, index)).toFixed(2)} ${sizes[index]}`;
+}
+
+function formatDate(date: string) {
+  if (!date) return "N/A";
+
+  return new Date(date).toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
+}
 
 export default function DocumentPreviewPage() {
   const params = useParams<{ documentId: string }>();
   const router = useRouter();
 
-  const [comments, setComments] = useState(initialComments);
-  const [comment, setComment] = useState("");
+  const [documentData, setDocumentData] = useState<DocumentItem | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [updatingStar, setUpdatingStar] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [activeTab, setActiveTab] = useState("preview");
-  const [starred, setStarred] = useState(false);
 
-  const addComment = () => {
-    if (!comment.trim()) return;
+  const fetchDocument = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError("");
 
-    setComments((prev) => [
-      ...prev,
-      {
-        id: Date.now(),
-        name: "You",
-        initials: "YO",
-        message: comment.trim(),
-        time: "Just now",
-      },
-    ]);
+      const response = await fetch(`/api/documents/${params.documentId}`);
+      const data = await response.json();
 
-    setComment("");
+      if (!response.ok) {
+        throw new Error(data.message || "Failed to fetch document");
+      }
+
+      const result = data.data ?? data.document ?? data;
+      setDocumentData(result);
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : "Failed to fetch document"
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [params.documentId]);
+
+  useEffect(() => {
+    fetchDocument();
+  }, [fetchDocument]);
+
+  const toggleStar = async () => {
+    if (!documentData || updatingStar) return;
+
+    const nextStarred = !documentData.isStarred;
+
+    try {
+      setUpdatingStar(true);
+
+      const response = await fetch(`/api/documents/${params.documentId}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          isStarred: nextStarred,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Failed to update document");
+      }
+
+      const result = data.data ?? data.document ?? data;
+
+      setDocumentData((prev) =>
+        prev
+          ? {
+              ...prev,
+              isStarred: result.isStarred ?? nextStarred,
+            }
+          : prev
+      );
+    } catch (error) {
+      alert(
+        error instanceof Error
+          ? error.message
+          : "Failed to update document"
+      );
+    } finally {
+      setUpdatingStar(false);
+    }
   };
 
-  const downloadNotes = () => {
-    const content = `${documentData.name}\n\n${documentData.description}`;
-    const blob = new Blob([content], { type: "text/plain" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = "document-notes.txt";
-    anchor.click();
-    URL.revokeObjectURL(url);
+  const downloadDocument = async () => {
+    if (!documentData) return;
+
+    try {
+      setDownloading(true);
+
+      const response = await fetch(
+        `/api/documents/${params.documentId}/download`
+      );
+
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        throw new Error(data?.message || "Download failed");
+      }
+
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+
+      const anchor = window.document.createElement("a");
+      anchor.href = url;
+      anchor.download = documentData.name;
+
+      window.document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      alert(
+        error instanceof Error ? error.message : "Download failed"
+      );
+    } finally {
+      setDownloading(false);
+    }
   };
+
+  const getFileType = (fileType: string) => {
+    if (fileType.includes("pdf")) return "PDF Document";
+    if (fileType.includes("image")) return "Image";
+    if (fileType.includes("word")) return "Word Document";
+
+    if (
+      fileType.includes("spreadsheet") ||
+      fileType.includes("excel")
+    ) {
+      return "Spreadsheet";
+    }
+
+    if (fileType.includes("text")) return "Text Document";
+
+    return "Document";
+  };
+
+  if (loading) {
+    return (
+      <div className="flex min-h-[400px] items-center justify-center">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-violet-500 border-t-transparent" />
+      </div>
+    );
+  }
+
+  if (error || !documentData) {
+    return (
+      <div className="flex min-h-[400px] flex-col items-center justify-center gap-4">
+        <FileText size={40} className="text-zinc-600" />
+
+        <p className="text-sm text-red-400">
+          {error || "Document not found"}
+        </p>
+
+        <button
+          onClick={() => router.push("/documents")}
+          className="rounded-xl bg-violet-600 px-4 py-2 text-sm text-white hover:bg-violet-500"
+        >
+          Back to documents
+        </button>
+      </div>
+    );
+  }
+
+  const fileInformation = [
+    {
+      label: "File type",
+      value: getFileType(documentData.fileType),
+      icon: FileText,
+    },
+    {
+      label: "File size",
+      value: formatFileSize(documentData.fileSize),
+      icon: Paperclip,
+    },
+    {
+      label: "Last updated",
+      value: formatDate(documentData.updatedAt),
+      icon: Clock3,
+    },
+    {
+      label: "Uploaded by",
+      value: documentData.uploadedBy,
+      icon: User,
+    },
+    {
+      label: "Project",
+      value: documentData.project || "No project assigned",
+      icon: FolderKanban,
+    },
+  ];
 
   return (
     <div className="space-y-6 pb-10">
@@ -101,12 +257,14 @@ export default function DocumentPreviewPage() {
             <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-violet-500/10 text-violet-400">
               <FileText size={22} />
             </div>
-            <div>
-              <h1 className="text-xl font-semibold text-white sm:text-2xl">
+
+            <div className="min-w-0">
+              <h1 className="break-all text-xl font-semibold text-white sm:text-2xl">
                 {documentData.name}
               </h1>
+
               <p className="mt-1 text-xs text-zinc-500">
-                Document ID: {params.documentId}
+                Document ID: {documentData._id}
               </p>
             </div>
           </div>
@@ -114,21 +272,28 @@ export default function DocumentPreviewPage() {
 
         <div className="flex items-center gap-2">
           <button
-            onClick={() => setStarred(!starred)}
-            className={`rounded-xl border border-white/10 p-2.5 ${
-              starred ? "text-amber-400" : "text-zinc-400"
+            onClick={toggleStar}
+            disabled={updatingStar}
+            className={`rounded-xl border border-white/10 p-2.5 transition hover:bg-white/5 disabled:opacity-50 ${
+              documentData.isStarred
+                ? "text-amber-400"
+                : "text-zinc-400"
             }`}
             aria-label="Star document"
           >
-            <Star size={17} fill={starred ? "currentColor" : "none"} />
+            <Star
+              size={17}
+              fill={documentData.isStarred ? "currentColor" : "none"}
+            />
           </button>
 
           <button
-            onClick={downloadNotes}
-            className="flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-violet-500"
+            onClick={downloadDocument}
+            disabled={downloading}
+            className="flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-violet-500 disabled:opacity-50"
           >
             <Download size={16} />
-            Download notes
+            {downloading ? "Downloading..." : "Download"}
           </button>
         </div>
       </div>
@@ -146,6 +311,7 @@ export default function DocumentPreviewPage() {
             >
               Preview
             </button>
+
             <button
               onClick={() => setActiveTab("details")}
               className={`border-b-2 px-4 py-3 text-sm ${
@@ -159,59 +325,48 @@ export default function DocumentPreviewPage() {
           </div>
 
           {activeTab === "preview" ? (
-            <div className="flex min-h-[650px] items-center justify-center rounded-2xl border border-white/[0.07] bg-[#111118] p-4 sm:p-8">
-              <div className="w-full max-w-2xl rounded-lg bg-[#f4f4f5] p-7 text-zinc-900 shadow-2xl sm:p-12">
-                <div className="mb-8 border-b border-zinc-300 pb-5">
-                  <p className="text-xs font-semibold uppercase tracking-widest text-violet-700">
-                    TeamOS AI · Product
-                  </p>
-                  <h2 className="mt-5 text-2xl font-bold">
-                    Product Requirements Document
-                  </h2>
-                  <p className="mt-2 text-sm text-zinc-500">
-                    Version 1.0 · December 2026
-                  </p>
-                </div>
-
-                <h3 className="mb-3 text-lg font-bold">1. Overview</h3>
-                <p className="mb-7 text-sm leading-7 text-zinc-600">
-                  This document defines the product goals, user requirements
-                  and functional specifications for the upcoming release.
-                  It provides a shared reference for design, engineering and
-                  product teams.
-                </p>
-
-                <h3 className="mb-3 text-lg font-bold">2. Product Goals</h3>
-                <ul className="mb-7 list-disc space-y-2 pl-5 text-sm leading-6 text-zinc-600">
-                  <li>Improve the overall user experience.</li>
-                  <li>Simplify navigation and project workflows.</li>
-                  <li>Improve collaboration across teams.</li>
-                  <li>Make project progress easier to understand.</li>
-                </ul>
-
-                <h3 className="mb-3 text-lg font-bold">3. Requirements</h3>
-                <p className="text-sm leading-7 text-zinc-600">
-                  The application should provide a consistent dashboard,
-                  project management tools, task tracking, team collaboration
-                  and document management capabilities.
-                </p>
-
-                <div className="mt-14 border-t border-zinc-300 pt-4 text-xs text-zinc-400">
-                  Sample document preview · Page 1 of 1
-                </div>
+            <div className="flex min-h-[500px] flex-col items-center justify-center rounded-2xl border border-white/[0.07] bg-[#111118] p-6 text-center">
+              <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-violet-500/10 text-violet-400">
+                <FileText size={38} />
               </div>
+
+              <h2 className="mt-5 max-w-full break-all text-lg font-semibold text-white">
+                {documentData.name}
+              </h2>
+
+              <p className="mt-2 text-sm text-zinc-500">
+                {getFileType(documentData.fileType)} ·{" "}
+                {formatFileSize(documentData.fileSize)}
+              </p>
+
+              <p className="mt-3 max-w-md text-sm leading-6 text-zinc-500">
+                Download the original file to view its complete contents.
+              </p>
+
+              <button
+                onClick={downloadDocument}
+                disabled={downloading}
+                className="mt-6 flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-3 text-sm font-medium text-white hover:bg-violet-500 disabled:opacity-50"
+              >
+                <Download size={16} />
+                {downloading ? "Downloading..." : "Download file"}
+              </button>
             </div>
           ) : (
             <div className="rounded-2xl border border-white/[0.07] bg-[#111118] p-5">
               <h2 className="mb-4 font-semibold text-white">
                 Document Description
               </h2>
+
               <p className="text-sm leading-7 text-zinc-400">
-                {documentData.description}
+                {documentData.description || "No description available."}
               </p>
+
               <div className="mt-6 border-t border-white/[0.07] pt-5">
                 <p className="text-xs text-zinc-500">File format</p>
-                <p className="mt-1 text-sm text-white">PDF</p>
+                <p className="mt-1 text-sm text-white">
+                  {getFileType(documentData.fileType)}
+                </p>
               </div>
             </div>
           )}
@@ -219,21 +374,26 @@ export default function DocumentPreviewPage() {
 
         <aside className="space-y-5">
           <div className="rounded-2xl border border-white/[0.07] bg-[#111118] p-5">
-            <h2 className="mb-5 font-semibold text-white">File Information</h2>
+            <h2 className="mb-5 font-semibold text-white">
+              File Information
+            </h2>
 
             <div className="space-y-5">
-              {[
-                { label: "File type", value: documentData.type, icon: FileText },
-                { label: "File size", value: documentData.size, icon: Paperclip },
-                { label: "Last updated", value: documentData.updated, icon: Clock3 },
-                { label: "Owner", value: documentData.owner, icon: User },
-                { label: "Project", value: documentData.project, icon: FolderKanban },
-              ].map((item) => (
+              {fileInformation.map((item) => (
                 <div key={item.label} className="flex items-start gap-3">
-                  <item.icon size={16} className="mt-0.5 text-zinc-500" />
-                  <div>
-                    <p className="text-xs text-zinc-500">{item.label}</p>
-                    <p className="mt-1 text-sm text-zinc-200">{item.value}</p>
+                  <item.icon
+                    size={16}
+                    className="mt-0.5 shrink-0 text-zinc-500"
+                  />
+
+                  <div className="min-w-0">
+                    <p className="text-xs text-zinc-500">
+                      {item.label}
+                    </p>
+
+                    <p className="mt-1 break-all text-sm text-zinc-200">
+                      {item.value}
+                    </p>
                   </div>
                 </div>
               ))}
@@ -241,51 +401,15 @@ export default function DocumentPreviewPage() {
           </div>
 
           <div className="rounded-2xl border border-white/[0.07] bg-[#111118] p-5">
-            <div className="mb-5 flex items-center justify-between">
+            <div className="mb-4 flex items-center justify-between">
               <h2 className="font-semibold text-white">Comments</h2>
-              <span className="text-xs text-zinc-500">{comments.length}</span>
+              <MessageSquare size={16} className="text-zinc-500" />
             </div>
 
-            <div className="space-y-4">
-              {comments.map((item) => (
-                <div key={item.id} className="flex gap-3">
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-violet-500/15 text-xs font-medium text-violet-300">
-                    {item.initials}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-xs font-medium text-white">
-                        {item.name}
-                      </p>
-                      <span className="text-[10px] text-zinc-600">
-                        {item.time}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs leading-6 text-zinc-400">
-                      {item.message}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="mt-5 border-t border-white/[0.07] pt-4">
-              <textarea
-                value={comment}
-                onChange={(e) => setComment(e.target.value)}
-                placeholder="Write a comment..."
-                rows={3}
-                className="w-full resize-none rounded-xl border border-white/10 bg-[#171720] p-3 text-sm text-white outline-none placeholder:text-zinc-600 focus:border-violet-500/50"
-              />
-              <button
-                onClick={addComment}
-                disabled={!comment.trim()}
-                className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-violet-600 py-2.5 text-sm font-medium text-white hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <Send size={14} />
-                Add comment
-              </button>
-            </div>
+            <p className="text-sm leading-6 text-zinc-500">
+              Document comments are not connected yet. A comments API is
+              needed to enable team discussions on this document.
+            </p>
           </div>
         </aside>
       </div>

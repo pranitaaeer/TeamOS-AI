@@ -23,7 +23,7 @@ export default function DashboardShell({
 
       <Suspense
         fallback={
-          <div className="fixed left-0 top-0 z-40 hidden h-screen w-[260px] bg-[#0d0e14] lg:block" />
+          <div className="fixed left-0 top-0 z-40 hidden h-screen w-65 bg-[#0d0e14] lg:block" />
         }
       >
         <AppSidebar

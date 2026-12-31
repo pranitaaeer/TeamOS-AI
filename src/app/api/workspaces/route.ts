@@ -6,6 +6,7 @@ import { auth } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import Workspace from "@/models/Workspace";
 import WorkspaceMember from "@/models/WorkspaceMember";
+import Project from "@/models/Project";
 
 export const runtime = "nodejs";
 
@@ -94,7 +95,7 @@ export async function GET() {
     const memberships = await WorkspaceMember.find({
       user: session.user.id,
       status: "active",
-    }).select("workspace");
+    }).select("workspace role");
 
     const workspaceIds = memberships.map(
       (membership) => membership.workspace
@@ -107,8 +108,42 @@ export async function GET() {
       ],
     }).sort({ createdAt: -1 });
 
+    const membershipMap = new Map(
+      memberships.map((membership) => [
+        membership.workspace.toString(),
+        membership.role,
+      ])
+    );
+
+    const workspaceData = await Promise.all(
+      workspaces.map(async (workspace) => {
+        const workspaceId = workspace._id;
+
+        const [members, projects] = await Promise.all([
+          WorkspaceMember.countDocuments({
+            workspace: workspaceId,
+            status: "active",
+          }),
+          Project.countDocuments({
+            workspace: workspaceId,
+          }),
+        ]);
+
+        return {
+          ...workspace.toObject(),
+          role:
+            membershipMap.get(workspaceId.toString()) ||
+            (workspace.owner.toString() === session.user.id
+              ? "owner"
+              : "member"),
+          members,
+          projects,
+        };
+      })
+    );
+
     return NextResponse.json({
-      workspaces,
+      workspaces: workspaceData,
     });
   } catch (error) {
     console.error("Get workspaces error:", error);

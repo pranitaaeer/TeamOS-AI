@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   DragDropContext,
   Droppable,
@@ -14,12 +14,10 @@ import {
   Search,
   MoreHorizontal,
   CalendarDays,
-  User,
   CheckCircle2,
   Clock3,
   ListTodo,
   X,
-  Flag,
   Circle,
   AlertCircle,
   LayoutGrid,
@@ -28,101 +26,24 @@ import {
 } from "lucide-react";
 
 type TaskStatus = "To Do" | "In Progress" | "In Review" | "Completed";
-type Priority = "High" | "Medium" | "Low";
+type Priority = "High" | "Medium" | "Low" | "Urgent";
+
+type Project = {
+  _id: string;
+  name: string;
+};
 
 type Task = {
   id: string;
   title: string;
   description: string;
+  projectId: string;
   project: string;
   status: TaskStatus;
   priority: Priority;
   assignee: string;
   dueDate: string;
 };
-
-const initialTasks: Task[] = [
-  {
-    id: "task-1",
-    title: "Create homepage wireframes",
-    description: "Prepare initial wireframes for the new homepage.",
-    project: "Website Redesign",
-    status: "To Do",
-    priority: "High",
-    assignee: "PA",
-    dueDate: "Jan 02",
-  },
-  {
-    id: "task-2",
-    title: "Research competitor websites",
-    description: "Analyze competitor design patterns and layouts.",
-    project: "Website Redesign",
-    status: "To Do",
-    priority: "Medium",
-    assignee: "SJ",
-    dueDate: "Jan 04",
-  },
-  {
-    id: "task-3",
-    title: "Set up authentication API",
-    description: "Implement authentication endpoints.",
-    project: "Mobile Application",
-    status: "To Do",
-    priority: "High",
-    assignee: "AM",
-    dueDate: "Jan 05",
-  },
-  {
-    id: "task-4",
-    title: "Build dashboard components",
-    description: "Develop reusable dashboard components.",
-    project: "Website Redesign",
-    status: "In Progress",
-    priority: "High",
-    assignee: "PA",
-    dueDate: "Jan 03",
-  },
-  {
-    id: "task-5",
-    title: "Implement responsive navigation",
-    description: "Make navigation responsive across devices.",
-    project: "Mobile Application",
-    status: "In Progress",
-    priority: "Medium",
-    assignee: "ED",
-    dueDate: "Jan 06",
-  },
-  {
-    id: "task-6",
-    title: "Integrate payment gateway",
-    description: "Integrate payment provider and test checkout.",
-    project: "Mobile Application",
-    status: "In Review",
-    priority: "High",
-    assignee: "AM",
-    dueDate: "Jan 07",
-  },
-  {
-    id: "task-7",
-    title: "Create campaign graphics",
-    description: "Prepare visual assets for marketing campaign.",
-    project: "Marketing Campaign",
-    status: "In Review",
-    priority: "Low",
-    assignee: "SJ",
-    dueDate: "Jan 02",
-  },
-  {
-    id: "task-8",
-    title: "Configure project repository",
-    description: "Set up repository and development workflow.",
-    project: "Website Redesign",
-    status: "Completed",
-    priority: "Medium",
-    assignee: "PA",
-    dueDate: "Dec 25",
-  },
-];
 
 const columns: {
   id: TaskStatus;
@@ -139,6 +60,7 @@ const priorityStyles: Record<Priority, string> = {
   High: "bg-red-500/10 text-red-400",
   Medium: "bg-orange-500/10 text-orange-400",
   Low: "bg-blue-500/10 text-blue-400",
+  Urgent: "bg-purple-500/10 text-purple-400",
 };
 
 const avatarColors = [
@@ -148,8 +70,57 @@ const avatarColors = [
   "bg-pink-500/20 text-pink-300",
 ];
 
+function formatStatus(status: string): TaskStatus {
+  const statuses: Record<string, TaskStatus> = {
+    todo: "To Do",
+    "in-progress": "In Progress",
+    "in-review": "In Review",
+    completed: "Completed",
+  };
+
+  return statuses[status] || "To Do";
+}
+
+function apiStatus(status: TaskStatus) {
+  const statuses: Record<TaskStatus, string> = {
+    "To Do": "todo",
+    "In Progress": "in-progress",
+    "In Review": "in-review",
+    Completed: "completed",
+  };
+
+  return statuses[status];
+}
+
+function formatPriority(priority: string): Priority {
+  const priorities: Record<string, Priority> = {
+    high: "High",
+    medium: "Medium",
+    low: "Low",
+    urgent: "Urgent",
+  };
+
+  return priorities[priority] || "Medium";
+}
+
+function formatDate(date?: string) {
+  if (!date) return "No due date";
+
+  return new Date(date).toLocaleDateString("en-US", {
+    month: "short",
+    day: "2-digit",
+  });
+}
+
 export default function TasksPage() {
-  const [tasks, setTasks] = useState(initialTasks);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [workspaceId, setWorkspaceId] = useState("");
+
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
   const [search, setSearch] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("All");
   const [showModal, setShowModal] = useState(false);
@@ -157,11 +128,163 @@ export default function TasksPage() {
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [project, setProject] = useState("Website Redesign");
+  const [projectId, setProjectId] = useState("");
   const [priority, setPriority] = useState<Priority>("Medium");
-  const [assignee, setAssignee] = useState("PA");
   const [dueDate, setDueDate] = useState("");
-  const [error, setError] = useState("");
+
+  const loadTasks = async (currentWorkspaceId: string) => {
+    const response = await fetch(
+      `/api/tasks?workspaceId=${currentWorkspaceId}`
+    );
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.message || "Failed to fetch tasks");
+    }
+
+    const projectMap = new Map(
+      projects.map((project) => [project._id, project.name])
+    );
+
+    const formattedTasks: Task[] = (data.tasks || []).map(
+      (task: {
+        _id: string;
+        title: string;
+        description?: string;
+        project: string | { _id: string };
+        status: string;
+        priority: string;
+        assignedTo?: string | null;
+        dueDate?: string;
+      }) => {
+        const taskProjectId =
+          typeof task.project === "string"
+            ? task.project
+            : task.project?._id;
+
+        return {
+          id: task._id,
+          title: task.title,
+          description: task.description || "",
+          projectId: taskProjectId || "",
+          project: projectMap.get(taskProjectId || "") || "Project",
+          status: formatStatus(task.status),
+          priority: formatPriority(task.priority),
+          assignee: task.assignedTo ? "Assigned" : "Unassigned",
+          dueDate: formatDate(task.dueDate),
+        };
+      }
+    );
+
+    setTasks(formattedTasks);
+  };
+
+  useEffect(() => {
+    const initialize = async () => {
+      try {
+        setLoading(true);
+        setError("");
+
+        const workspaceResponse = await fetch("/api/workspaces");
+        const workspaceData = await workspaceResponse.json();
+
+        if (!workspaceResponse.ok) {
+          throw new Error(
+            workspaceData.message || "Failed to fetch workspaces"
+          );
+        }
+
+        const workspaces = workspaceData.workspaces || [];
+
+        if (workspaces.length === 0) {
+          setProjects([]);
+          setTasks([]);
+          return;
+        }
+
+        const currentWorkspaceId = workspaces[0]._id;
+        setWorkspaceId(currentWorkspaceId);
+
+        const projectResponse = await fetch(
+          `/api/projects?workspaceId=${currentWorkspaceId}`
+        );
+
+        const projectData = await projectResponse.json();
+
+        if (!projectResponse.ok) {
+          throw new Error(
+            projectData.message || "Failed to fetch projects"
+          );
+        }
+
+        const availableProjects: Project[] = projectData.projects || [];
+        setProjects(availableProjects);
+
+        const taskResponse = await fetch(
+          `/api/tasks?workspaceId=${currentWorkspaceId}`
+        );
+
+        const taskData = await taskResponse.json();
+
+        if (!taskResponse.ok) {
+          throw new Error(taskData.message || "Failed to fetch tasks");
+        }
+
+        const projectMap = new Map(
+          availableProjects.map((project) => [
+            project._id,
+            project.name,
+          ])
+        );
+
+        setTasks(
+          (taskData.tasks || []).map(
+            (task: {
+              _id: string;
+              title: string;
+              description?: string;
+              project: string | { _id: string };
+              status: string;
+              priority: string;
+              assignedTo?: string | null;
+              dueDate?: string;
+            }) => {
+              const taskProjectId =
+                typeof task.project === "string"
+                  ? task.project
+                  : task.project?._id;
+
+              return {
+                id: task._id,
+                title: task.title,
+                description: task.description || "",
+                projectId: taskProjectId || "",
+                project:
+                  projectMap.get(taskProjectId || "") || "Project",
+                status: formatStatus(task.status),
+                priority: formatPriority(task.priority),
+                assignee: task.assignedTo ? "Assigned" : "Unassigned",
+                dueDate: formatDate(task.dueDate),
+              };
+            }
+          )
+        );
+
+        if (availableProjects.length > 0) {
+          setProjectId(availableProjects[0]._id);
+        }
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Something went wrong"
+        );
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    initialize();
+  }, []);
 
   const filteredTasks = useMemo(() => {
     return tasks.filter((task) => {
@@ -176,62 +299,143 @@ export default function TasksPage() {
     });
   }, [tasks, search, priorityFilter]);
 
-  const handleDragEnd = (result: DropResult) => {
+  const handleDragEnd = async (result: DropResult) => {
     if (!result.destination) return;
 
     const { source, destination, draggableId } = result;
 
     if (source.droppableId === destination.droppableId) return;
 
-    setTasks((previous) =>
-      previous.map((task) =>
+    const newStatus = destination.droppableId as TaskStatus;
+    const previousTasks = tasks;
+
+    setTasks((current) =>
+      current.map((task) =>
         task.id === draggableId
-          ? { ...task, status: destination.droppableId as TaskStatus }
+          ? { ...task, status: newStatus }
           : task
       )
     );
+
+    try {
+      const response = await fetch(`/api/tasks/${draggableId}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          status: apiStatus(newStatus),
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Failed to update task status");
+      }
+    } catch (err) {
+      setTasks(previousTasks);
+      setError(
+        err instanceof Error ? err.message : "Failed to update task"
+      );
+    }
   };
 
-  const createTask = () => {
+  const createTask = async () => {
     if (!title.trim()) {
       setError("Task title is required.");
       return;
     }
 
-    if (!dueDate) {
-      setError("Please select a due date.");
+    if (!projectId) {
+      setError("Please create a project first.");
       return;
     }
 
-    const newTask: Task = {
-      id: `task-${Date.now()}`,
-      title: title.trim(),
-      description: description.trim(),
-      project,
-      status: "To Do",
-      priority,
-      assignee,
-      dueDate: new Date(dueDate + "T00:00:00").toLocaleDateString(
-        "en-US",
-        { month: "short", day: "2-digit" }
-      ),
-    };
+    try {
+      setSaving(true);
+      setError("");
 
-    setTasks((previous) => [newTask, ...previous]);
+      const response = await fetch("/api/tasks", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          projectId,
+          title: title.trim(),
+          description: description.trim(),
+          status: "todo",
+          priority: priority.toLowerCase(),
+          dueDate: dueDate || undefined,
+          labels: [],
+          subtasks: [],
+        }),
+      });
 
-    setTitle("");
-    setDescription("");
-    setProject("Website Redesign");
-    setPriority("Medium");
-    setAssignee("PA");
-    setDueDate("");
-    setError("");
-    setShowModal(false);
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Failed to create task");
+      }
+
+      const selectedProject = projects.find(
+        (project) => project._id === projectId
+      );
+
+      const newTask = data.task;
+
+      setTasks((current) => [
+        {
+          id: newTask._id,
+          title: newTask.title,
+          description: newTask.description || "",
+          projectId,
+          project: selectedProject?.name || "Project",
+          status: formatStatus(newTask.status),
+          priority: formatPriority(newTask.priority),
+          assignee: newTask.assignedTo ? "Assigned" : "Unassigned",
+          dueDate: formatDate(newTask.dueDate),
+        },
+        ...current,
+      ]);
+
+      setTitle("");
+      setDescription("");
+      setPriority("Medium");
+      setDueDate("");
+      setShowModal(false);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to create task"
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const deleteTask = (id: string) => {
-    setTasks((previous) => previous.filter((task) => task.id !== id));
-    setSelectedTask(null);
+  const deleteTask = async (id: string) => {
+    try {
+      const response = await fetch(`/api/tasks/${id}`, {
+        method: "DELETE",
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Failed to delete task");
+      }
+
+      setTasks((current) =>
+        current.filter((task) => task.id !== id)
+      );
+
+      setSelectedTask(null);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to delete task"
+      );
+    }
   };
 
   const stats = [
@@ -265,9 +469,36 @@ export default function TasksPage() {
     },
   ];
 
+  if (loading) {
+    return (
+      <div className="flex min-h-[400px] items-center justify-center">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-violet-500 border-t-transparent" />
+      </div>
+    );
+  }
+
+  if (!workspaceId) {
+    return (
+      <div className="flex min-h-[400px] flex-col items-center justify-center rounded-xl border border-white/[0.07] bg-[#101117] p-8 text-center">
+        <FolderKanban size={32} className="text-violet-400" />
+        <h2 className="mt-4 text-lg font-semibold text-white">
+          No workspace found
+        </h2>
+        <p className="mt-2 text-sm text-zinc-500">
+          Create a workspace before managing tasks.
+        </p>
+        <a
+          href="/workspaces"
+          className="mt-5 rounded-lg bg-violet-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-violet-500"
+        >
+          Create Workspace
+        </a>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-8">
-
       {/* Header */}
       <section className="flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
         <div>
@@ -286,13 +517,26 @@ export default function TasksPage() {
         </div>
 
         <button
-          onClick={() => setShowModal(true)}
-          className="flex w-fit items-center gap-2 rounded-lg bg-violet-600 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-violet-600/20 transition hover:bg-violet-500"
+          onClick={() => {
+            setError("");
+            setShowModal(true);
+          }}
+          disabled={projects.length === 0}
+          className="flex w-fit items-center gap-2 rounded-lg bg-violet-600 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-violet-600/20 transition hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Plus size={16} />
           Create Task
         </button>
       </section>
+
+      {error && !showModal && (
+        <div className="flex items-center justify-between rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-xs text-red-400">
+          {error}
+          <button onClick={() => setError("")}>
+            <X size={15} />
+          </button>
+        </div>
+      )}
 
       {/* Statistics */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -351,6 +595,7 @@ export default function TasksPage() {
               className="rounded-lg border border-white/[0.08] bg-[#101117] px-3 py-2.5 text-xs text-zinc-300 outline-none"
             >
               <option value="All">All priorities</option>
+              <option value="Urgent">Urgent priority</option>
               <option value="High">High priority</option>
               <option value="Medium">Medium priority</option>
               <option value="Low">Low priority</option>
@@ -372,7 +617,6 @@ export default function TasksPage() {
                 key={column.id}
                 className="min-w-0 rounded-xl border border-white/[0.06] bg-[#0d0e14] p-3"
               >
-                {/* Column header */}
                 <div className="mb-4 flex items-center justify-between px-1">
                   <div className="flex items-center gap-2">
                     <span className={`h-2 w-2 rounded-full ${column.dot}`} />
@@ -385,7 +629,10 @@ export default function TasksPage() {
                   </div>
 
                   <button
-                    onClick={() => setShowModal(true)}
+                    onClick={() => {
+                      setError("");
+                      setShowModal(true);
+                    }}
                     aria-label={`Add task to ${column.id}`}
                     className="rounded-md p-1 text-zinc-500 hover:bg-white/[0.05] hover:text-white"
                   >
@@ -393,7 +640,6 @@ export default function TasksPage() {
                   </button>
                 </div>
 
-                {/* Droppable column */}
                 <Droppable droppableId={column.id}>
                   {(provided, snapshot) => (
                     <div
@@ -458,18 +704,9 @@ export default function TasksPage() {
                               </div>
 
                               <div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-3">
-                                <div className="flex items-center gap-1.5">
-                                  <div
-                                    className={`flex h-6 w-6 items-center justify-center rounded-full text-[8px] font-semibold ${
-                                      avatarColors[index % avatarColors.length]
-                                    }`}
-                                  >
-                                    {task.assignee}
-                                  </div>
-                                  <span className="text-[9px] text-zinc-500">
-                                    Assignee
-                                  </span>
-                                </div>
+                                <span className="text-[9px] text-zinc-500">
+                                  {task.assignee}
+                                </span>
 
                                 <span className="flex items-center gap-1 text-[9px] text-zinc-500">
                                   <CalendarDays size={11} />
@@ -496,7 +733,10 @@ export default function TasksPage() {
                 </Droppable>
 
                 <button
-                  onClick={() => setShowModal(true)}
+                  onClick={() => {
+                    setError("");
+                    setShowModal(true);
+                  }}
                   className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-white/[0.08] py-2.5 text-[10px] font-medium text-zinc-500 transition hover:border-violet-500/30 hover:text-violet-400"
                 >
                   <Plus size={13} />
@@ -513,7 +753,7 @@ export default function TasksPage() {
         <div
           className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/70 p-4 backdrop-blur-sm"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) {
+            if (event.target === event.currentTarget && !saving) {
               setShowModal(false);
             }
           }}
@@ -531,6 +771,7 @@ export default function TasksPage() {
 
               <button
                 onClick={() => setShowModal(false)}
+                disabled={saving}
                 aria-label="Close modal"
                 className="rounded-lg p-2 text-zinc-500 hover:bg-white/[0.05] hover:text-white"
               >
@@ -571,17 +812,18 @@ export default function TasksPage() {
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label className="mb-2 block text-xs font-medium text-zinc-300">
-                    Project
+                    Project *
                   </label>
                   <select
-                    value={project}
-                    onChange={(e) => setProject(e.target.value)}
+                    value={projectId}
+                    onChange={(e) => setProjectId(e.target.value)}
                     className="w-full rounded-lg border border-white/10 bg-[#0b0c12] px-3 py-3 text-xs text-zinc-300 outline-none"
                   >
-                    <option>Website Redesign</option>
-                    <option>Mobile Application</option>
-                    <option>Marketing Campaign</option>
-                    <option>Customer Portal</option>
+                    {projects.map((project) => (
+                      <option key={project._id} value={project._id}>
+                        {project.name}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
@@ -599,41 +841,21 @@ export default function TasksPage() {
                     <option value="Low">Low</option>
                     <option value="Medium">Medium</option>
                     <option value="High">High</option>
+                    <option value="Urgent">Urgent</option>
                   </select>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-2 block text-xs font-medium text-zinc-300">
-                    Assignee
-                  </label>
-                  <select
-                    value={assignee}
-                    onChange={(e) => setAssignee(e.target.value)}
-                    className="w-full rounded-lg border border-white/10 bg-[#0b0c12] px-3 py-3 text-xs text-zinc-300 outline-none"
-                  >
-                    <option value="PA">Pranita</option>
-                    <option value="SJ">Sarah</option>
-                    <option value="AM">Alex</option>
-                    <option value="ED">Emily</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="mb-2 block text-xs font-medium text-zinc-300">
-                    Due date *
-                  </label>
-                  <input
-                    type="date"
-                    value={dueDate}
-                    onChange={(e) => {
-                      setDueDate(e.target.value);
-                      setError("");
-                    }}
-                    className="w-full rounded-lg border border-white/10 bg-[#0b0c12] px-3 py-3 text-xs text-zinc-300 outline-none"
-                  />
-                </div>
+              <div>
+                <label className="mb-2 block text-xs font-medium text-zinc-300">
+                  Due date
+                </label>
+                <input
+                  type="date"
+                  value={dueDate}
+                  onChange={(e) => setDueDate(e.target.value)}
+                  className="w-full rounded-lg border border-white/10 bg-[#0b0c12] px-3 py-3 text-xs text-zinc-300 outline-none"
+                />
               </div>
 
               {error && (
@@ -646,17 +868,19 @@ export default function TasksPage() {
                     setShowModal(false);
                     setError("");
                   }}
-                  className="rounded-lg border border-white/10 px-4 py-2.5 text-xs font-medium text-zinc-400 hover:bg-white/[0.04]"
+                  disabled={saving}
+                  className="rounded-lg border border-white/10 px-4 py-2.5 text-xs font-medium text-zinc-400 hover:bg-white/[0.04] disabled:opacity-50"
                 >
                   Cancel
                 </button>
 
                 <button
                   onClick={createTask}
-                  className="flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-violet-500"
+                  disabled={saving || projects.length === 0}
+                  className="flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-violet-500 disabled:opacity-50"
                 >
                   <Plus size={15} />
-                  Create Task
+                  {saving ? "Creating..." : "Create Task"}
                 </button>
               </div>
             </div>
@@ -697,9 +921,9 @@ export default function TasksPage() {
             </p>
 
             <div className="mt-5 space-y-4 border-t border-white/[0.07] pt-5">
-              <div className="flex justify-between text-xs">
+              <div className="flex justify-between gap-4 text-xs">
                 <span className="text-zinc-500">Project</span>
-                <span className="text-zinc-200">
+                <span className="text-right text-zinc-200">
                   {selectedTask.project}
                 </span>
               </div>

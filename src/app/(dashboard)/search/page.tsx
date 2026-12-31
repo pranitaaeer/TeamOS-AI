@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Search,
@@ -13,68 +13,24 @@ import {
   ArrowUpRight,
   Clock3,
   Command,
+  AlertCircle,
 } from "lucide-react";
 
-const searchData = [
-  {
-    id: "p1",
-    title: "Website Redesign",
-    description: "Redesign the main website and improve user experience.",
-    type: "project",
-    location: "/projects/1",
-    updated: "Updated 2 hours ago",
-  },
-  {
-    id: "p2",
-    title: "Mobile Application",
-    description: "Build the next version of the mobile application.",
-    type: "project",
-    location: "/projects/2",
-    updated: "Updated yesterday",
-  },
-  {
-    id: "t1",
-    title: "Implement project activity API",
-    description: "Create API endpoints for project activity tracking.",
-    type: "task",
-    location: "/tasks/2",
-    updated: "Due Jan 4, 2027",
-  },
-  {
-    id: "t2",
-    title: "Update dashboard components",
-    description: "Improve dashboard cards and responsive layouts.",
-    type: "task",
-    location: "/tasks/1",
-    updated: "Updated 3 hours ago",
-  },
-  {
-    id: "d1",
-    title: "Product Requirements Document",
-    description: "Product goals and functional specifications.",
-    type: "document",
-    location: "/documents/1",
-    updated: "Updated Dec 28, 2026",
-  },
-  {
-    id: "d2",
-    title: "Design System Guidelines",
-    description: "Colors, typography and component guidelines.",
-    type: "document",
-    location: "/documents/2",
-    updated: "Updated Dec 26, 2026",
-  },
-  {
-    id: "m1",
-    title: "Weekly Product Sync",
-    description: "Weekly product development and planning discussion.",
-    type: "meeting",
-    location: "/meetings/1",
-    updated: "Dec 30, 2026",
-  },
-];
+type SearchType = "project" | "task" | "document" | "meeting";
+type Category = "all" | SearchType;
 
-const categories = [
+type SearchItem = {
+  id: string;
+  title: string;
+  description: string;
+  type: SearchType;
+  location: string;
+  updated: string;
+};
+
+type ApiRecord = Record<string, unknown>;
+
+const categories: { label: string; value: Category }[] = [
   { label: "All", value: "all" },
   { label: "Projects", value: "project" },
   { label: "Tasks", value: "task" },
@@ -105,9 +61,205 @@ const typeInfo = {
   },
 };
 
+function unwrap(data: ApiRecord): ApiRecord {
+  if (
+    data.data &&
+    typeof data.data === "object" &&
+    !Array.isArray(data.data)
+  ) {
+    return data.data as ApiRecord;
+  }
+
+  return data;
+}
+
+function getString(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function getId(value: unknown): string {
+  if (typeof value === "string") return value;
+
+  if (value && typeof value === "object") {
+    const record = value as ApiRecord;
+
+    if (typeof record._id === "string") return record._id;
+    if (typeof record.toString === "function") {
+      const result = String(value);
+      if (result !== "[object Object]") return result;
+    }
+  }
+
+  return "";
+}
+
+function formatUpdated(value: unknown): string {
+  if (!value) return "Recently added";
+
+  const date = new Date(String(value));
+
+  if (Number.isNaN(date.getTime())) return "Recently added";
+
+  return `Updated ${date.toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  })}`;
+}
+
+function normalizeRecords(
+  records: unknown,
+  type: SearchType
+): SearchItem[] {
+  if (!Array.isArray(records)) return [];
+
+  return records
+    .map((raw): SearchItem | null => {
+      if (!raw || typeof raw !== "object") return null;
+
+      const item = raw as ApiRecord;
+      const id = getId(item._id);
+
+      if (!id) return null;
+
+      const title =
+        type === "document"
+          ? getString(item.name)
+          : getString(item.title);
+
+      if (!title) return null;
+
+      const description = getString(item.description);
+
+      const location = `/${type === "document" ? "documents" : `${type}s`}/${id}`;
+
+      return {
+        id,
+        title,
+        description,
+        type,
+        location,
+        updated: formatUpdated(
+          item.updatedAt || item.createdAt || item.startAt
+        ),
+      };
+    })
+    .filter((item): item is SearchItem => item !== null);
+}
+
+async function fetchJson(url: string): Promise<ApiRecord> {
+  const response = await fetch(url, {
+    method: "GET",
+    cache: "no-store",
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      getString(data.message, "Failed to fetch workspace data")
+    );
+  }
+
+  return unwrap(data as ApiRecord);
+}
+
 export default function SearchPage() {
   const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("all");
+  const [category, setCategory] = useState<Category>("all");
+  const [searchData, setSearchData] = useState<SearchItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadSearchData = async () => {
+      setLoading(true);
+      setError("");
+
+      try {
+        const workspaceResponse = await fetchJson("/api/workspaces");
+
+        const workspaces = workspaceResponse.workspaces;
+
+        if (!Array.isArray(workspaces) || workspaces.length === 0) {
+          if (!cancelled) {
+            setSearchData([]);
+            setLoading(false);
+          }
+          return;
+        }
+
+        const workspace = workspaces[0] as ApiRecord;
+        const workspaceId = getId(workspace._id);
+
+        if (!workspaceId) {
+          throw new Error("Workspace ID not found.");
+        }
+
+        const encodedId = encodeURIComponent(workspaceId);
+
+        const [
+          projectsResponse,
+          tasksResponse,
+          documentsResponse,
+          meetingsResponse,
+        ] = await Promise.all([
+          fetchJson(`/api/projects?workspaceId=${encodedId}`),
+          fetchJson(`/api/tasks?workspaceId=${encodedId}`),
+          fetchJson(
+            `/api/documents?workspaceId=${encodedId}&page=1&limit=100`
+          ),
+          fetchJson(
+            `/api/meetings?workspaceId=${encodedId}&page=1&limit=100`
+          ),
+        ]);
+
+        const projects = normalizeRecords(
+          projectsResponse.projects,
+          "project"
+        );
+
+        const tasks = normalizeRecords(tasksResponse.tasks, "task");
+
+        const documents = normalizeRecords(
+          documentsResponse.documents,
+          "document"
+        );
+
+        const meetings = normalizeRecords(
+          meetingsResponse.meetings,
+          "meeting"
+        );
+
+        if (!cancelled) {
+          setSearchData([
+            ...projects,
+            ...tasks,
+            ...documents,
+            ...meetings,
+          ]);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Unable to load workspace search data."
+          );
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadSearchData();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const results = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -123,18 +275,18 @@ export default function SearchPage() {
 
       return matchesCategory && matchesQuery;
     });
-  }, [query, category]);
+  }, [query, category, searchData]);
 
-  const groupedResults = categories
-    .filter((item) => item.value === "all")
-    .flatMap(() => {
-      if (category !== "all") return [];
+  const groupedResults = useMemo(() => {
+    if (category !== "all") return [];
 
-      return ["project", "task", "document", "meeting"].map((type) => ({
+    return (["project", "task", "document", "meeting"] as SearchType[]).map(
+      (type) => ({
         type,
         items: results.filter((item) => item.type === type),
-      }));
-    });
+      })
+    );
+  }, [category, results]);
 
   return (
     <div className="mx-auto max-w-5xl space-y-7 pb-10">
@@ -145,9 +297,11 @@ export default function SearchPage() {
             Workspace search
           </span>
         </div>
+
         <h1 className="text-2xl font-semibold text-white sm:text-3xl">
           Search everything
         </h1>
+
         <p className="mt-2 text-sm text-zinc-500">
           Find projects, tasks, documents and meetings in one place.
         </p>
@@ -203,12 +357,46 @@ export default function SearchPage() {
           <h2 className="font-semibold text-white">
             {query ? "Search results" : "Workspace content"}
           </h2>
+
           <span className="text-xs text-zinc-500">
-            {results.length} results
+            {loading ? "Loading..." : `${results.length} results`}
           </span>
         </div>
 
-        {results.length === 0 ? (
+        {loading ? (
+          <div className="rounded-2xl border border-white/[0.07] bg-[#111118] px-5 py-16 text-center">
+            <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-violet-500/20 border-t-violet-500" />
+            <p className="mt-4 text-sm text-zinc-500">
+              Loading workspace content...
+            </p>
+          </div>
+        ) : error ? (
+          <div className="rounded-2xl border border-red-500/20 bg-[#111118] px-5 py-12 text-center">
+            <AlertCircle className="mx-auto text-red-400" size={25} />
+            <h3 className="mt-3 font-medium text-white">
+              Could not load search data
+            </h3>
+            <p className="mt-2 text-sm text-zinc-500">{error}</p>
+            <button
+              onClick={() => window.location.reload()}
+              className="mt-5 rounded-xl bg-violet-600 px-4 py-2.5 text-xs font-medium text-white hover:bg-violet-500"
+            >
+              Retry
+            </button>
+          </div>
+        ) : searchData.length === 0 ? (
+          <div className="rounded-2xl border border-white/[0.07] bg-[#111118] px-5 py-16 text-center">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-white/[0.04] text-zinc-500">
+              <Search size={24} />
+            </div>
+            <h3 className="font-medium text-white">
+              No workspace content yet
+            </h3>
+            <p className="mt-2 text-sm text-zinc-500">
+              Create projects, tasks, documents or meetings to see them here.
+            </p>
+          </div>
+        ) : results.length === 0 ? (
           <div className="rounded-2xl border border-white/[0.07] bg-[#111118] px-5 py-16 text-center">
             <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-white/[0.04] text-zinc-500">
               <Search size={24} />
@@ -223,7 +411,7 @@ export default function SearchPage() {
             {groupedResults.map((group) => {
               if (group.items.length === 0) return null;
 
-              const info = typeInfo[group.type as keyof typeof typeInfo];
+              const info = typeInfo[group.type];
               const Icon = info.icon;
 
               return (
@@ -256,7 +444,7 @@ export default function SearchPage() {
                             {item.title}
                           </p>
                           <p className="mt-1 truncate text-xs text-zinc-500">
-                            {item.description}
+                            {item.description || info.label}
                           </p>
                           <p className="mt-2 flex items-center gap-1.5 text-[11px] text-zinc-600">
                             <Clock3 size={11} />
@@ -278,7 +466,7 @@ export default function SearchPage() {
         ) : (
           <div className="overflow-hidden rounded-2xl border border-white/[0.07] bg-[#111118]">
             {results.map((item) => {
-              const info = typeInfo[item.type as keyof typeof typeInfo];
+              const info = typeInfo[item.type];
               const Icon = info.icon;
 
               return (
@@ -298,7 +486,7 @@ export default function SearchPage() {
                       {item.title}
                     </p>
                     <p className="mt-1 truncate text-xs text-zinc-500">
-                      {item.description}
+                      {item.description || info.label}
                     </p>
                     <p className="mt-2 text-[11px] text-zinc-600">
                       {item.updated}
@@ -314,8 +502,7 @@ export default function SearchPage() {
       </div>
 
       <p className="text-center text-xs text-zinc-600">
-        Search currently uses sample frontend data. Backend-powered search
-        will be added later.
+        Search results are loaded from your workspace data.
       </p>
     </div>
   );

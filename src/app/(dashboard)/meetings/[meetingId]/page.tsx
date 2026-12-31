@@ -2,8 +2,7 @@
 "use client";
 
 import { useParams, useRouter } from "next/navigation";
-import { useState } from "react";
-import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   CalendarDays,
@@ -16,138 +15,287 @@ import {
   Circle,
   Copy,
   Download,
-  MoreHorizontal,
-  Play,
-  Search,
-  MessageSquare,
   ListTodo,
   Mic,
+  Search,
 } from "lucide-react";
 
-const meeting = {
-  title: "Weekly Product Sync",
-  date: "December 30, 2026",
-  time: "10:00 AM – 11:00 AM",
-  duration: "60 minutes",
-  platform: "Google Meet",
-  host: "Alex Morgan",
-  participants: [
-    { name: "Alex Morgan", role: "Host", initials: "AM", color: "bg-violet-500" },
-    { name: "Sarah Chen", role: "Designer", initials: "SC", color: "bg-pink-500" },
-    { name: "James Wilson", role: "Developer", initials: "JW", color: "bg-blue-500" },
-    { name: "Emily Davis", role: "Product Manager", initials: "ED", color: "bg-emerald-500" },
-  ],
+type ActionItem = {
+  _id?: string;
+  title: string;
+  assignedTo?: string | null;
+  dueDate?: string | null;
+  completed?: boolean;
 };
 
-const initialActions = [
-  {
-    id: 1,
-    title: "Finalize the new dashboard design",
-    assignee: "Sarah Chen",
-    deadline: "Jan 2, 2027",
-    completed: true,
-  },
-  {
-    id: 2,
-    title: "Implement project activity API",
-    assignee: "James Wilson",
-    deadline: "Jan 4, 2027",
-    completed: false,
-  },
-  {
-    id: 3,
-    title: "Review user onboarding flow",
-    assignee: "Emily Davis",
-    deadline: "Jan 5, 2027",
-    completed: false,
-  },
-  {
-    id: 4,
-    title: "Share updated project timeline",
-    assignee: "Alex Morgan",
-    deadline: "Jan 3, 2027",
-    completed: false,
-  },
-];
-
-const transcript = [
-  {
-    time: "00:02",
-    speaker: "Alex Morgan",
-    text: "Let's start with the weekly product update. First, I want to review our dashboard progress and discuss what is still pending.",
-  },
-  {
-    time: "05:34",
-    speaker: "Sarah Chen",
-    text: "The new dashboard designs are almost complete. I've updated the analytics section and improved the overall navigation experience.",
-  },
-  {
-    time: "14:20",
-    speaker: "James Wilson",
-    text: "The backend integration is progressing. The project activity API is still pending, but the main dashboard endpoints are ready.",
-  },
-  {
-    time: "28:45",
-    speaker: "Emily Davis",
-    text: "We should also review the onboarding flow. A few steps can be simplified to make the experience better for new users.",
-  },
-  {
-    time: "42:10",
-    speaker: "Alex Morgan",
-    text: "Great. Let's assign the remaining tasks and make sure everyone has clear deadlines before our next sync.",
-  },
-];
+type Meeting = {
+  _id: string;
+  title: string;
+  description?: string;
+  startAt: string;
+  endAt: string;
+  meetingLink?: string;
+  participants: string[];
+  agenda: string[];
+  summary?: string;
+  transcript?: string;
+  status: "scheduled" | "completed" | "cancelled";
+  actionItems: ActionItem[];
+};
 
 export default function MeetingDetailPage() {
   const params = useParams();
   const router = useRouter();
 
+  const meetingId = params.meetingId as string;
+
+  const [meeting, setMeeting] = useState<Meeting | null>(null);
   const [activeTab, setActiveTab] = useState("summary");
-  const [actions, setActions] = useState(initialActions);
   const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [updatingAction, setUpdatingAction] = useState<number | null>(null);
+  const [error, setError] = useState("");
 
-  const meetingId = params.meetingId;
+  const fetchMeeting = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError("");
 
-  const toggleAction = (id: number) => {
-    setActions((prev) =>
-      prev.map((action) =>
-        action.id === id
-          ? { ...action, completed: !action.completed }
-          : action
+      const response = await fetch(`/api/meetings/${meetingId}`);
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Failed to fetch meeting");
+      }
+
+      setMeeting(data.data ?? data);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Something went wrong"
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [meetingId]);
+
+  useEffect(() => {
+    if (meetingId) fetchMeeting();
+  }, [meetingId, fetchMeeting]);
+
+  const duration = useMemo(() => {
+    if (!meeting) return "—";
+
+    const minutes = Math.max(
+      0,
+      Math.round(
+        (new Date(meeting.endAt).getTime() -
+          new Date(meeting.startAt).getTime()) /
+          60000
       )
     );
+
+    if (minutes < 60) return `${minutes} minutes`;
+
+    const hours = Math.floor(minutes / 60);
+    const remainingMinutes = minutes % 60;
+
+    return remainingMinutes
+      ? `${hours}h ${remainingMinutes}m`
+      : `${hours} hours`;
+  }, [meeting]);
+
+  const completedActions =
+    meeting?.actionItems?.filter((item) => item.completed).length ?? 0;
+
+  const formatDate = (date: string) =>
+    new Date(date).toLocaleDateString("en-US", {
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+    });
+
+  const formatTime = (date: string) =>
+    new Date(date).toLocaleTimeString("en-US", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
+  const formatDeadline = (date?: string | null) => {
+    if (!date) return "No deadline";
+
+    return new Date(date).toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
   };
 
-  const filteredTranscript = transcript.filter(
-    (item) =>
-      item.speaker.toLowerCase().includes(search.toLowerCase()) ||
-      item.text.toLowerCase().includes(search.toLowerCase())
-  );
+  const toggleAction = async (index: number) => {
+    if (!meeting) return;
 
-  const completedActions = actions.filter((item) => item.completed).length;
+    const updatedActions = meeting.actionItems.map((item, i) =>
+      i === index
+        ? { ...item, completed: !item.completed }
+        : item
+    );
+
+    try {
+      setUpdatingAction(index);
+
+      const response = await fetch(`/api/meetings/${meetingId}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          actionItems: updatedActions.map((item) => ({
+            title: item.title,
+            assignedTo: item.assignedTo ?? null,
+            dueDate: item.dueDate ?? null,
+            completed: Boolean(item.completed),
+          })),
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Failed to update action item");
+      }
+
+      setMeeting(data.data ?? data);
+    } catch (err) {
+      alert(
+        err instanceof Error
+          ? err.message
+          : "Unable to update action item"
+      );
+    } finally {
+      setUpdatingAction(null);
+    }
+  };
 
   const copySummary = async () => {
+    if (!meeting) return;
+
     const summary = `
 ${meeting.title}
 
-Date: ${meeting.date}
-Duration: ${meeting.duration}
+Date: ${formatDate(meeting.startAt)}
+Time: ${formatTime(meeting.startAt)} - ${formatTime(meeting.endAt)}
+Duration: ${duration}
+
+Description:
+${meeting.description || "No description"}
+
+Agenda:
+${meeting.agenda?.map((item) => `- ${item}`).join("\n") || "No agenda"}
 
 Summary:
-- Reviewed dashboard development progress.
-- Discussed updated dashboard designs and navigation.
-- Reviewed pending backend API integration.
-- Discussed improvements to the user onboarding flow.
+${meeting.summary || "No meeting summary available"}
 
 Action Items:
-${actions.map((item) => `- ${item.title} (${item.assignee})`).join("\n")}
-    `;
+${
+  meeting.actionItems
+    ?.map(
+      (item) =>
+        `- ${item.title} | ${
+          item.completed ? "Completed" : "Pending"
+        }`
+    )
+    .join("\n") || "No action items"
+}
+    `.trim();
 
     try {
       await navigator.clipboard.writeText(summary);
     } catch {
       alert("Unable to copy summary.");
     }
+  };
+
+  const exportMeeting = () => {
+    if (!meeting) return;
+
+    const content = `
+${meeting.title}
+
+Date: ${formatDate(meeting.startAt)}
+Time: ${formatTime(meeting.startAt)} - ${formatTime(meeting.endAt)}
+Duration: ${duration}
+Status: ${meeting.status}
+
+Description:
+${meeting.description || "No description"}
+
+Agenda:
+${meeting.agenda?.map((item) => `- ${item}`).join("\n") || "No agenda"}
+
+Summary:
+${meeting.summary || "No meeting summary available"}
+
+Action Items:
+${
+  meeting.actionItems
+    ?.map(
+      (item) =>
+        `- ${item.title} (${item.completed ? "Completed" : "Pending"})`
+    )
+    .join("\n") || "No action items"
+}
+
+Transcript:
+${meeting.transcript || "No transcript available"}
+    `.trim();
+
+    const blob = new Blob([content], { type: "text/plain" });
+    const url = URL.createObjectURL(blob);
+    const link = window.document.createElement("a");
+
+    link.href = url;
+    link.download = `${meeting.title.replace(/[^a-z0-9]/gi, "-")}.txt`;
+    link.click();
+
+    URL.revokeObjectURL(url);
+  };
+
+  const filteredTranscript = meeting?.transcript
+    ?.split("\n")
+    .filter((line) =>
+      line.toLowerCase().includes(search.toLowerCase())
+    ) ?? [];
+
+  if (loading) {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center">
+        <div className="text-center">
+          <div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-violet-500 border-t-transparent" />
+          <p className="text-sm text-zinc-500">Loading meeting...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (error || !meeting) {
+    return (
+      <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4">
+        <p className="text-sm text-red-400">
+          {error || "Meeting not found"}
+        </p>
+        <button
+          onClick={() => router.push("/meetings")}
+          className="rounded-xl bg-violet-600 px-4 py-2 text-sm text-white hover:bg-violet-500"
+        >
+          Back to meetings
+        </button>
+      </div>
+    );
+  }
+
+  const statusStyles = {
+    scheduled: "border-blue-500/20 bg-blue-500/10 text-blue-400",
+    completed: "border-emerald-500/20 bg-emerald-500/10 text-emerald-400",
+    cancelled: "border-red-500/20 bg-red-500/10 text-red-400",
   };
 
   return (
@@ -165,17 +313,20 @@ ${actions.map((item) => `- ${item.title} (${item.assignee})`).join("\n")}
 
           <div>
             <div className="mb-2 flex items-center gap-2">
-              <span className="rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-400">
-                Completed
+              <span
+                className={`rounded-full border px-2.5 py-1 text-xs font-medium capitalize ${statusStyles[meeting.status]}`}
+              >
+                {meeting.status}
               </span>
               <span className="text-xs text-zinc-500">
-                Meeting ID: {meetingId}
+                Meeting ID: {meeting._id}
               </span>
             </div>
 
             <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
               {meeting.title}
             </h1>
+
             <p className="mt-2 text-sm text-zinc-500">
               Review meeting notes, discussion and assigned action items.
             </p>
@@ -191,7 +342,10 @@ ${actions.map((item) => `- ${item.title} (${item.assignee})`).join("\n")}
             <span className="hidden sm:inline">Copy summary</span>
           </button>
 
-          <button className="flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-violet-500">
+          <button
+            onClick={exportMeeting}
+            className="flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-violet-500"
+          >
             <Download size={15} />
             <span className="hidden sm:inline">Export</span>
           </button>
@@ -204,22 +358,22 @@ ${actions.map((item) => `- ${item.title} (${item.assignee})`).join("\n")}
           {
             icon: CalendarDays,
             label: "Date",
-            value: meeting.date,
+            value: formatDate(meeting.startAt),
           },
           {
             icon: Clock3,
             label: "Duration",
-            value: meeting.duration,
+            value: duration,
           },
           {
             icon: Users,
             label: "Participants",
-            value: `${meeting.participants.length} people`,
+            value: `${meeting.participants?.length ?? 0} people`,
           },
           {
             icon: Video,
             label: "Platform",
-            value: meeting.platform,
+            value: meeting.meetingLink ? "Online meeting" : "Not specified",
           },
         ].map((item) => (
           <div
@@ -235,35 +389,64 @@ ${actions.map((item) => `- ${item.title} (${item.assignee})`).join("\n")}
         ))}
       </div>
 
+      {/* Meeting link */}
+      {meeting.meetingLink && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-[#111118] p-4">
+          <div>
+            <p className="text-sm font-medium text-white">Meeting link</p>
+            <p className="mt-1 break-all text-xs text-zinc-500">
+              {meeting.meetingLink}
+            </p>
+          </div>
+          <a
+            href={meeting.meetingLink}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="rounded-xl bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-500"
+          >
+            Join meeting
+          </a>
+        </div>
+      )}
+
       {/* Participants */}
       <section className="rounded-2xl border border-white/[0.07] bg-[#111118] p-5">
         <div className="mb-5 flex items-center justify-between">
           <h2 className="font-semibold text-white">Participants</h2>
           <span className="text-xs text-zinc-500">
-            {meeting.participants.length} members
+            {meeting.participants?.length ?? 0} members
           </span>
         </div>
 
-        <div className="flex flex-wrap gap-5">
-          {meeting.participants.map((person) => (
-            <div key={person.name} className="flex items-center gap-3">
+        {meeting.participants?.length ? (
+          <div className="flex flex-wrap gap-3">
+            {meeting.participants.map((person, index) => (
               <div
-                className={`flex h-10 w-10 items-center justify-center rounded-full ${person.color} text-xs font-semibold text-white`}
+                key={person}
+                className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-[#171720] px-3 py-2"
               >
-                {person.initials}
+                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-violet-500/20 text-xs font-semibold text-violet-300">
+                  {index + 1}
+                </div>
+                <div>
+                  <p className="text-sm font-medium text-white">
+                    Team member
+                  </p>
+                  <p className="text-xs text-zinc-500">
+                    {person}
+                  </p>
+                </div>
               </div>
-              <div>
-                <p className="text-sm font-medium text-white">
-                  {person.name}
-                </p>
-                <p className="text-xs text-zinc-500">{person.role}</p>
-              </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-zinc-500">
+            No participants added to this meeting.
+          </p>
+        )}
       </section>
 
-      {/* AI Summary */}
+      {/* Meeting Summary */}
       <section className="overflow-hidden rounded-2xl border border-violet-500/20 bg-gradient-to-br from-violet-500/[0.09] to-[#111118]">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-5 py-4">
           <div className="flex items-center gap-3">
@@ -271,16 +454,12 @@ ${actions.map((item) => `- ${item.title} (${item.assignee})`).join("\n")}
               <Sparkles size={18} />
             </div>
             <div>
-              <h2 className="font-semibold text-white">AI Meeting Summary</h2>
+              <h2 className="font-semibold text-white">Meeting Summary</h2>
               <p className="text-xs text-zinc-500">
-                Generated summary preview
+                Saved meeting summary
               </p>
             </div>
           </div>
-
-          <span className="rounded-full border border-violet-500/20 bg-violet-500/10 px-3 py-1 text-xs text-violet-300">
-            AI Preview
-          </span>
         </div>
 
         <div className="space-y-5 p-5">
@@ -288,47 +467,37 @@ ${actions.map((item) => `- ${item.title} (${item.assignee})`).join("\n")}
             <h3 className="mb-2 text-sm font-medium text-white">
               Overview
             </h3>
-            <p className="text-sm leading-7 text-zinc-400">
-              The team discussed the current product development progress,
-              dashboard improvements, backend integration and onboarding
-              experience. The team agreed on the remaining priorities and
-              assigned responsibilities for the upcoming week.
+            <p className="whitespace-pre-wrap text-sm leading-7 text-zinc-400">
+              {meeting.summary || "No meeting summary available yet."}
             </p>
           </div>
 
-          <div>
-            <h3 className="mb-3 text-sm font-medium text-white">
-              Key Discussion Points
-            </h3>
-            <ul className="space-y-2.5">
-              {[
-                "Dashboard design and navigation improvements are nearly complete.",
-                "Project activity API integration is still pending.",
-                "The user onboarding flow needs simplification.",
-                "Team members agreed on deadlines for remaining tasks.",
-              ].map((point, index) => (
-                <li
-                  key={index}
-                  className="flex items-start gap-3 text-sm text-zinc-400"
-                >
-                  <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-violet-400" />
-                  {point}
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div className="rounded-xl border border-white/[0.06] bg-black/20 p-4">
-            <div className="mb-2 flex items-center gap-2 text-sm font-medium text-violet-300">
-              <Sparkles size={15} />
-              Suggested Next Steps
+          {meeting.agenda?.length > 0 && (
+            <div>
+              <h3 className="mb-3 text-sm font-medium text-white">
+                Meeting Agenda
+              </h3>
+              <ul className="space-y-2.5">
+                {meeting.agenda.map((point, index) => (
+                  <li
+                    key={index}
+                    className="flex items-start gap-3 text-sm text-zinc-400"
+                  >
+                    <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-violet-400" />
+                    {point}
+                  </li>
+                ))}
+              </ul>
             </div>
-            <p className="text-sm leading-6 text-zinc-400">
-              Prioritize the activity API, complete the dashboard design
-              review, and validate the updated onboarding flow before the
-              next product sync.
-            </p>
-          </div>
+          )}
+
+          {!meeting.summary && (
+            <div className="rounded-xl border border-white/[0.06] bg-black/20 p-4">
+              <p className="text-sm text-zinc-500">
+                A summary has not been added to this meeting yet.
+              </p>
+            </div>
+          )}
         </div>
       </section>
 
@@ -371,69 +540,85 @@ ${actions.map((item) => `- ${item.title} (${item.assignee})`).join("\n")}
               </div>
 
               <span className="rounded-lg bg-violet-500/10 px-3 py-1.5 text-xs text-violet-300">
-                {completedActions}/{actions.length} completed
+                {completedActions}/{meeting.actionItems?.length ?? 0} completed
               </span>
             </div>
 
-            <div className="mb-5 h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
-              <div
-                className="h-full rounded-full bg-violet-500 transition-all"
-                style={{
-                  width: `${(completedActions / actions.length) * 100}%`,
-                }}
-              />
-            </div>
+            {meeting.actionItems?.length ? (
+              <>
+                <div className="mb-5 h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+                  <div
+                    className="h-full rounded-full bg-violet-500 transition-all"
+                    style={{
+                      width: `${
+                        (completedActions / meeting.actionItems.length) * 100
+                      }%`,
+                    }}
+                  />
+                </div>
 
-            <div className="space-y-3">
-              {actions.map((action) => (
-                <div
-                  key={action.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#171720] p-4"
-                >
-                  <div className="flex min-w-0 flex-1 items-start gap-3">
-                    <button
-                      onClick={() => toggleAction(action.id)}
-                      className="mt-0.5 shrink-0 text-zinc-500 transition hover:text-violet-400"
+                <div className="space-y-3">
+                  {meeting.actionItems.map((action, index) => (
+                    <div
+                      key={action._id || index}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#171720] p-4"
                     >
-                      {action.completed ? (
-                        <CheckCircle2
-                          size={19}
-                          className="text-emerald-400"
-                        />
-                      ) : (
-                        <Circle size={19} />
-                      )}
-                    </button>
+                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                        <button
+                          disabled={updatingAction === index}
+                          onClick={() => toggleAction(index)}
+                          className="mt-0.5 shrink-0 text-zinc-500 transition hover:text-violet-400 disabled:opacity-50"
+                        >
+                          {action.completed ? (
+                            <CheckCircle2
+                              size={19}
+                              className="text-emerald-400"
+                            />
+                          ) : (
+                            <Circle size={19} />
+                          )}
+                        </button>
 
-                    <div className="min-w-0">
-                      <p
-                        className={`text-sm font-medium ${
+                        <div className="min-w-0">
+                          <p
+                            className={`text-sm font-medium ${
+                              action.completed
+                                ? "text-zinc-500 line-through"
+                                : "text-zinc-200"
+                            }`}
+                          >
+                            {action.title}
+                          </p>
+
+                          <div className="mt-2 flex flex-wrap gap-3 text-xs text-zinc-500">
+                            {action.assignedTo && (
+                              <span>{action.assignedTo}</span>
+                            )}
+                            <span>
+                              Due {formatDeadline(action.dueDate)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <span
+                        className={`rounded-full px-2.5 py-1 text-xs ${
                           action.completed
-                            ? "text-zinc-500 line-through"
-                            : "text-zinc-200"
+                            ? "bg-emerald-500/10 text-emerald-400"
+                            : "bg-amber-500/10 text-amber-400"
                         }`}
                       >
-                        {action.title}
-                      </p>
-                      <div className="mt-2 flex flex-wrap gap-3 text-xs text-zinc-500">
-                        <span>{action.assignee}</span>
-                        <span>Due {action.deadline}</span>
-                      </div>
+                        {action.completed ? "Completed" : "Pending"}
+                      </span>
                     </div>
-                  </div>
-
-                  <span
-                    className={`rounded-full px-2.5 py-1 text-xs ${
-                      action.completed
-                        ? "bg-emerald-500/10 text-emerald-400"
-                        : "bg-amber-500/10 text-amber-400"
-                    }`}
-                  >
-                    {action.completed ? "Completed" : "Pending"}
-                  </span>
+                  ))}
                 </div>
-              ))}
-            </div>
+              </>
+            ) : (
+              <p className="py-8 text-center text-sm text-zinc-500">
+                No action items available for this meeting.
+              </p>
+            )}
           </div>
         )}
 
@@ -441,9 +626,11 @@ ${actions.map((item) => `- ${item.title} (${item.assignee})`).join("\n")}
           <div className="mt-5 rounded-2xl border border-white/[0.07] bg-[#111118] p-5">
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-semibold text-white">Meeting Transcript</h2>
+                <h2 className="font-semibold text-white">
+                  Meeting Transcript
+                </h2>
                 <p className="mt-1 text-xs text-zinc-500">
-                  Sample transcript for frontend preview.
+                  Saved meeting transcript.
                 </p>
               </div>
 
@@ -461,33 +648,34 @@ ${actions.map((item) => `- ${item.title} (${item.assignee})`).join("\n")}
               </div>
             </div>
 
-            <div className="space-y-5">
-              {filteredTranscript.map((item, index) => (
-                <div
-                  key={index}
-                  className="flex gap-4 border-b border-white/[0.05] pb-5 last:border-0 last:pb-0"
-                >
-                  <span className="mt-1 w-12 shrink-0 text-xs tabular-nums text-violet-400">
-                    {item.time}
-                  </span>
+            {meeting.transcript ? (
+              <div className="space-y-4">
+                {filteredTranscript.map((line, index) => (
+                  <div
+                    key={index}
+                    className="flex gap-4 border-b border-white/[0.05] pb-4 last:border-0 last:pb-0"
+                  >
+                    <span className="mt-1 text-xs text-violet-400">
+                      {String(index + 1).padStart(2, "0")}
+                    </span>
 
-                  <div>
-                    <p className="mb-2 text-sm font-medium text-white">
-                      {item.speaker}
-                    </p>
-                    <p className="text-sm leading-7 text-zinc-400">
-                      {item.text}
+                    <p className="whitespace-pre-wrap text-sm leading-7 text-zinc-400">
+                      {line}
                     </p>
                   </div>
-                </div>
-              ))}
+                ))}
 
-              {filteredTranscript.length === 0 && (
-                <p className="py-8 text-center text-sm text-zinc-500">
-                  No transcript results found.
-                </p>
-              )}
-            </div>
+                {filteredTranscript.length === 0 && (
+                  <p className="py-8 text-center text-sm text-zinc-500">
+                    No transcript results found.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="py-8 text-center text-sm text-zinc-500">
+                No transcript available for this meeting.
+              </p>
+            )}
           </div>
         )}
       </section>
@@ -496,9 +684,9 @@ ${actions.map((item) => `- ${item.title} (${item.assignee})`).join("\n")}
       <div className="flex items-start gap-3 rounded-xl border border-white/[0.06] bg-[#111118] p-4">
         <Mic size={17} className="mt-0.5 shrink-0 text-zinc-500" />
         <p className="text-xs leading-6 text-zinc-500">
-          Meeting transcript, summary and action items are sample frontend
-          data. Recording, transcription and AI processing will be connected
-          during backend integration.
+          Meeting summary, transcript and action items are displayed from
+          saved meeting data. Recording and automatic transcription are
+          separate integrations.
         </p>
       </div>
     </div>
