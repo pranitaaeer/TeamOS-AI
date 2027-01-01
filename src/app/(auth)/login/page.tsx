@@ -24,32 +24,38 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setError("");
+  
+const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
+  e.preventDefault();
+  setError("");
 
-    try {
-      setLoading(true);
+  const callbackURL =
+    new URLSearchParams(window.location.search).get("callbackURL") ||
+    "/dashboard";
 
-      const { error } = await authClient.signIn.email({
-        email,
-        password,
-        callbackURL: "/dashboard",
-      });
+  try {
+    setLoading(true);
 
-      if (error) {
-        setError(error.message || "Invalid email or password.");
-        return;
-      }
+    const { error } = await authClient.signIn.email({
+      email,
+      password,
+      callbackURL,
+    });
 
-      router.replace("/dashboard");
-      router.refresh();
-    } catch {
-      setError("Something went wrong. Please try again.");
-    } finally {
-      setLoading(false);
+    if (error) {
+      setError(error.message || "Invalid email or password.");
+      return;
     }
-  };
+
+    router.replace(callbackURL);
+    router.refresh();
+  } catch {
+    setError("Something went wrong. Please try again.");
+  } finally {
+    setLoading(false);
+  }
+};
+
 
   const inputClass =
     "w-full rounded-lg border border-white/[0.08] bg-[#0d0e14] py-3 pl-10 pr-4 text-sm text-white outline-none transition placeholder:text-zinc-600 focus:border-violet-500/60 focus:ring-2 focus:ring-violet-500/10";

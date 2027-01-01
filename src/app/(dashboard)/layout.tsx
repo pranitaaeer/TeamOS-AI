@@ -5,9 +5,10 @@ import type { ReactNode } from "react";
 
 import { auth } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
-import Workspace from "@/models/Workspace";
 import WorkspaceMember from "@/models/WorkspaceMember";
 import DashboardShell from "@/components/dashboard/dashboard-shell";
+
+export const instant = false;
 
 export default async function DashboardLayout({
   children,
@@ -27,15 +28,12 @@ export default async function DashboardLayout({
   const membership = await WorkspaceMember.findOne({
     user: session.user.id,
     status: "active",
-  })
-    .sort({ joinedAt: 1 })
-    .select("workspace")
-    .lean();
-
-  const activeWorkspaceId = membership?.workspace?.toString() ?? null;
+  });
 
   return (
-    <DashboardShell activeWorkspaceId={activeWorkspaceId}>
+    <DashboardShell
+      activeWorkspaceId={membership?.workspace ? String(membership.workspace) : null}
+    >
       {children}
     </DashboardShell>
   );

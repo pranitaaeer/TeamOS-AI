@@ -8,7 +8,6 @@ import Workspace from "@/models/Workspace";
 import WorkspaceMember from "@/models/WorkspaceMember";
 import Project from "@/models/Project";
 
-export const runtime = "nodejs";
 
 export async function POST(request: NextRequest) {
   try {

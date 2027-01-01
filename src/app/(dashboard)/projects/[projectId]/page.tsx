@@ -15,6 +15,8 @@ import {
   X,
   Circle,
   AlertCircle,
+  Loader2,
+  Pencil,
 } from "lucide-react";
 
 type TaskStatus =
@@ -24,6 +26,12 @@ type TaskStatus =
   | "completed";
 
 type TaskPriority = "low" | "medium" | "high" | "urgent";
+
+type ProjectStatus =
+  | "planning"
+  | "active"
+  | "on-hold"
+  | "completed";
 
 type ProjectTask = {
   _id: string;
@@ -40,7 +48,7 @@ type Project = {
   _id: string;
   name: string;
   description: string;
-  status: string;
+  status: ProjectStatus;
   priority: string;
   members: string[];
   createdBy: string;
@@ -54,6 +62,13 @@ const statusStyles: Record<TaskStatus, string> = {
   "in-progress": "bg-violet-500/10 text-violet-400",
   "in-review": "bg-amber-500/10 text-amber-400",
   completed: "bg-emerald-500/10 text-emerald-400",
+};
+
+const projectStatusStyles: Record<ProjectStatus, string> = {
+  planning: "border-zinc-500/20 bg-zinc-500/10 text-zinc-300",
+  active: "border-violet-500/20 bg-violet-500/10 text-violet-300",
+  "on-hold": "border-amber-500/20 bg-amber-500/10 text-amber-300",
+  completed: "border-emerald-500/20 bg-emerald-500/10 text-emerald-300",
 };
 
 const priorityStyles: Record<TaskPriority, string> = {
@@ -103,6 +118,21 @@ function formatDate(date?: string) {
   });
 }
 
+async function readResponse(response: Response) {
+  const contentType = response.headers.get("content-type") || "";
+
+  if (contentType.includes("application/json")) {
+    return response.json();
+  }
+
+  const text = await response.text();
+  throw new Error(
+    `Server returned an unexpected response (${response.status}). ${
+      text.slice(0, 150) || ""
+    }`
+  );
+}
+
 export default function ProjectDetailPage() {
   const params = useParams<{ projectId: string }>();
   const projectId = params.projectId;
@@ -122,6 +152,7 @@ export default function ProjectDetailPage() {
   const [error, setError] = useState("");
   const [creating, setCreating] = useState(false);
   const [updatingTaskId, setUpdatingTaskId] = useState("");
+  const [updatingProject, setUpdatingProject] = useState(false);
 
   const fetchProject = useCallback(async () => {
     try {
@@ -133,19 +164,15 @@ export default function ProjectDetailPage() {
         fetch(`/api/tasks?projectId=${projectId}`),
       ]);
 
-      const projectData = await projectResponse.json();
-      const tasksData = await tasksResponse.json();
+      const projectData = await readResponse(projectResponse);
+      const tasksData = await readResponse(tasksResponse);
 
       if (!projectResponse.ok) {
-        throw new Error(
-          projectData.message || "Failed to fetch project"
-        );
+        throw new Error(projectData.message || "Failed to fetch project");
       }
 
       if (!tasksResponse.ok) {
-        throw new Error(
-          tasksData.message || "Failed to fetch project tasks"
-        );
+        throw new Error(tasksData.message || "Failed to fetch project tasks");
       }
 
       setProject(
@@ -157,9 +184,7 @@ export default function ProjectDetailPage() {
       );
     } catch (err) {
       setFetchError(
-        err instanceof Error
-          ? err.message
-          : "Something went wrong"
+        err instanceof Error ? err.message : "Something went wrong"
       );
     } finally {
       setLoading(false);
@@ -188,6 +213,49 @@ export default function ProjectDetailPage() {
     );
   }, [tasks, search]);
 
+  const updateProjectStatus = async (status: ProjectStatus) => {
+    if (!project || project.status === status) return;
+
+    const previousStatus = project.status;
+
+    setProject((prev) => prev ? { ...prev, status } : prev);
+    setUpdatingProject(true);
+
+    try {
+      const response = await fetch(`/api/projects/${projectId}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ status }),
+      });
+
+      const data = await readResponse(response);
+
+      if (!response.ok) {
+        throw new Error(data.message || "Failed to update project status");
+      }
+
+      const updatedProject = data.project || data.data?.project;
+
+      if (updatedProject) {
+        setProject(updatedProject);
+      }
+    } catch (err) {
+      setProject((prev) =>
+        prev ? { ...prev, status: previousStatus } : prev
+      );
+
+      alert(
+        err instanceof Error
+          ? err.message
+          : "Failed to update project status"
+      );
+    } finally {
+      setUpdatingProject(false);
+    }
+  };
+
   const addTask = async (event: React.FormEvent) => {
     event.preventDefault();
 
@@ -213,7 +281,7 @@ export default function ProjectDetailPage() {
         }),
       });
 
-      const data = await response.json();
+      const data = await readResponse(response);
 
       if (!response.ok) {
         throw new Error(data.message || "Failed to create task");
@@ -226,9 +294,7 @@ export default function ProjectDetailPage() {
       await fetchProject();
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Something went wrong"
+        err instanceof Error ? err.message : "Something went wrong"
       );
     } finally {
       setCreating(false);
@@ -239,9 +305,12 @@ export default function ProjectDetailPage() {
     taskId: string,
     status: TaskStatus
   ) => {
-    try {
-      setUpdatingTaskId(taskId);
+    const previousTask = tasks.find((task) => task._id === taskId);
+    if (!previousTask) return;
 
+    setUpdatingTaskId(taskId);
+
+    try {
       const response = await fetch(`/api/tasks/${taskId}`, {
         method: "PATCH",
         headers: {
@@ -250,7 +319,7 @@ export default function ProjectDetailPage() {
         body: JSON.stringify({ status }),
       });
 
-      const data = await response.json();
+      const data = await readResponse(response);
 
       if (!response.ok) {
         throw new Error(data.message || "Failed to update task");
@@ -258,9 +327,7 @@ export default function ProjectDetailPage() {
 
       setTasks((prev) =>
         prev.map((task) =>
-          task._id === taskId
-            ? { ...task, status }
-            : task
+          task._id === taskId ? { ...task, status } : task
         )
       );
     } catch (err) {
@@ -303,15 +370,10 @@ export default function ProjectDetailPage() {
         </Link>
 
         <div className="rounded-2xl border border-red-500/20 bg-red-500/5 p-8 text-center">
-          <AlertCircle
-            size={28}
-            className="mx-auto text-red-400"
-          />
-
+          <AlertCircle size={28} className="mx-auto text-red-400" />
           <p className="mt-3 text-sm text-red-400">
             {fetchError || "Project not found"}
           </p>
-
           <button
             onClick={fetchProject}
             className="mt-4 text-xs font-medium text-violet-400 hover:text-violet-300"
@@ -325,7 +387,6 @@ export default function ProjectDetailPage() {
 
   return (
     <div className="space-y-7">
-      {/* Back */}
       <Link
         href="/projects"
         className="inline-flex items-center gap-2 text-sm text-zinc-400 hover:text-white"
@@ -336,7 +397,7 @@ export default function ProjectDetailPage() {
 
       {/* Project header */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
-        <div>
+        <div className="min-w-0">
           <p className="text-xs text-zinc-500">
             Projects / {project.name}
           </p>
@@ -349,10 +410,46 @@ export default function ProjectDetailPage() {
             {project.description || "No project description added yet."}
           </p>
 
-          <div className="mt-4 flex flex-wrap gap-2">
-            <span className="rounded-full bg-violet-500/10 px-3 py-1 text-xs text-violet-300">
-              {formatStatus(project.status)}
-            </span>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            {/* Project status dropdown */}
+            <div className="flex items-center gap-2">
+              <label className="text-xs text-zinc-500">
+                Project status
+              </label>
+
+              <div className="relative">
+                <select
+                  value={project.status}
+                  disabled={updatingProject}
+                  onChange={(event) =>
+                    updateProjectStatus(
+                      event.target.value as ProjectStatus
+                    )
+                  }
+                  className={`appearance-none rounded-full border py-1.5 pl-3 pr-8 text-xs font-medium outline-none transition disabled:cursor-wait disabled:opacity-60 ${
+                    projectStatusStyles[project.status] ||
+                    projectStatusStyles.planning
+                  }`}
+                >
+                  <option value="planning">Planning</option>
+                  <option value="active">In Progress</option>
+                  <option value="on-hold">On Hold</option>
+                  <option value="completed">Completed</option>
+                </select>
+
+                {updatingProject ? (
+                  <Loader2
+                    size={13}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 animate-spin"
+                  />
+                ) : (
+                  <Pencil
+                    size={12}
+                    className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2"
+                  />
+                )}
+              </div>
+            </div>
 
             <span className="rounded-full bg-emerald-500/10 px-3 py-1 text-xs text-emerald-300">
               {formatPriority(project.priority)} priority
@@ -365,7 +462,7 @@ export default function ProjectDetailPage() {
             setError("");
             setShowModal(true);
           }}
-          className="flex items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-violet-500"
+          className="flex shrink-0 items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-violet-500"
         >
           <Plus size={17} />
           Add task
@@ -404,10 +501,7 @@ export default function ProjectDetailPage() {
               className="rounded-2xl border border-white/[0.07] bg-[#11121a] p-5"
             >
               <div className="flex items-center justify-between">
-                <p className="text-sm text-zinc-400">
-                  {stat.label}
-                </p>
-
+                <p className="text-sm text-zinc-400">{stat.label}</p>
                 <Icon size={18} className="text-violet-400" />
               </div>
 
@@ -426,7 +520,6 @@ export default function ProjectDetailPage() {
             <h2 className="font-semibold text-white">
               Project progress
             </h2>
-
             <p className="mt-1 text-xs text-zinc-500">
               Based on completed tasks
             </p>
@@ -457,7 +550,6 @@ export default function ProjectDetailPage() {
             <h2 className="font-semibold text-white">
               Project tasks
             </h2>
-
             <p className="mt-1 text-xs text-zinc-500">
               Manage tasks associated with this project.
             </p>
@@ -468,7 +560,6 @@ export default function ProjectDetailPage() {
               size={16}
               className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500"
             />
-
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
@@ -515,7 +606,9 @@ export default function ProjectDetailPage() {
                           event.target.value as TaskStatus
                         )
                       }
-                      className={`rounded-lg border border-white/10 bg-[#171822] px-2 py-1.5 text-xs outline-none disabled:opacity-50 ${statusStyles[task.status]}`}
+                      className={`rounded-lg border border-white/10 bg-[#171822] px-2 py-1.5 text-xs outline-none disabled:opacity-50 ${
+                        statusStyles[task.status]
+                      }`}
                     >
                       <option value="todo">To Do</option>
                       <option value="in-progress">In Progress</option>
@@ -563,16 +656,9 @@ export default function ProjectDetailPage() {
 
         <div className="mt-5 grid gap-5 sm:grid-cols-2">
           <div className="flex items-center gap-3">
-            <CalendarDays
-              className="text-violet-400"
-              size={19}
-            />
-
+            <CalendarDays className="text-violet-400" size={19} />
             <div>
-              <p className="text-xs text-zinc-500">
-                Created on
-              </p>
-
+              <p className="text-xs text-zinc-500">Created on</p>
               <p className="mt-1 text-sm text-white">
                 {formatDate(project.createdAt)}
               </p>
@@ -580,16 +666,9 @@ export default function ProjectDetailPage() {
           </div>
 
           <div className="flex items-center gap-3">
-            <CalendarDays
-              className="text-violet-400"
-              size={19}
-            />
-
+            <CalendarDays className="text-violet-400" size={19} />
             <div>
-              <p className="text-xs text-zinc-500">
-                Project deadline
-              </p>
-
+              <p className="text-xs text-zinc-500">Project deadline</p>
               <p className="mt-1 text-sm text-white">
                 {formatDate(project.dueDate)}
               </p>
@@ -597,16 +676,9 @@ export default function ProjectDetailPage() {
           </div>
 
           <div className="flex items-center gap-3">
-            <Users
-              className="text-violet-400"
-              size={19}
-            />
-
+            <Users className="text-violet-400" size={19} />
             <div>
-              <p className="text-xs text-zinc-500">
-                Project owner ID
-              </p>
-
+              <p className="text-xs text-zinc-500">Project owner ID</p>
               <p className="mt-1 break-all text-sm text-white">
                 {project.createdBy || "Not available"}
               </p>
@@ -614,16 +686,9 @@ export default function ProjectDetailPage() {
           </div>
 
           <div className="flex items-center gap-3">
-            <Users
-              className="text-violet-400"
-              size={19}
-            />
-
+            <Users className="text-violet-400" size={19} />
             <div>
-              <p className="text-xs text-zinc-500">
-                Project members
-              </p>
-
+              <p className="text-xs text-zinc-500">Project members</p>
               <p className="mt-1 text-sm text-white">
                 {project.members?.length || 0} members
               </p>
@@ -637,10 +702,7 @@ export default function ProjectDetailPage() {
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
           onMouseDown={(event) => {
-            if (
-              event.target === event.currentTarget &&
-              !creating
-            ) {
+            if (event.target === event.currentTarget && !creating) {
               setShowModal(false);
             }
           }}
@@ -697,9 +759,7 @@ export default function ProjectDetailPage() {
             </select>
 
             {error && (
-              <p className="mb-4 text-xs text-red-400">
-                {error}
-              </p>
+              <p className="mb-4 text-xs text-red-400">{error}</p>
             )}
 
             <button

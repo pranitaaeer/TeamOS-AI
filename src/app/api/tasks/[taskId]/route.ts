@@ -10,7 +10,6 @@ import WorkspaceMember from "@/models/WorkspaceMember";
 import { logActivity } from "@/lib/activity";
 import { createNotification } from "@/lib/notifications";
 
-export const runtime = "nodejs";
 
 interface RouteContext {
   params: Promise<{ taskId: string }>;

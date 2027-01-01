@@ -51,10 +51,46 @@ const initialMessage: Message = {
     "Hi! I'm your TeamOS AI assistant. I can help you organize work, plan projects, and think through team priorities. What would you like to work on?",
 };
 
+// Convert API values into safe readable text.
+function formatInsights(value: unknown): string {
+  if (value === null || value === undefined) {
+    return "No additional AI analysis available.";
+  }
+
+  if (typeof value === "string") return value;
+
+  if (
+    typeof value === "number" ||
+    typeof value === "boolean"
+  ) {
+    return String(value);
+  }
+
+  if (Array.isArray(value)) {
+    if (value.length === 0) return "None";
+
+    return value
+      .map((item, index) => `${index + 1}. ${formatInsights(item)}`)
+      .join("\n");
+  }
+
+  if (typeof value === "object") {
+    return Object.entries(value)
+      .map(([key, item]) => {
+        const label = key
+          .replace(/([A-Z])/g, " $1")
+          .replace(/^./, (char) => char.toUpperCase());
+
+        return `${label}: ${formatInsights(item)}`;
+      })
+      .join("\n");
+  }
+
+  return String(value);
+}
+
 export default function AssistantPage() {
-  const [messages, setMessages] = useState<Message[]>([
-    initialMessage,
-  ]);
+  const [messages, setMessages] = useState<Message[]>([initialMessage]);
   const [prompt, setPrompt] = useState("");
   const [workspaceId, setWorkspaceId] = useState("");
   const [loading, setLoading] = useState(false);
@@ -107,6 +143,7 @@ export default function AssistantPage() {
       let response: Response;
       let data: any;
 
+      // Workspace insights
       if (trimmed.toLowerCase().includes("blocker")) {
         response = await fetch("/api/assistant/insights", {
           method: "POST",
@@ -125,31 +162,49 @@ export default function AssistantPage() {
         }
 
         const report = data.report;
+        const insights = data.insights;
 
         const reportText = report
           ? `Workspace Task Report:
 
-Total tasks: ${report.totalTasks}
-Completed tasks: ${report.completedTasks}
-Overdue tasks: ${report.overdueTasks.length}
-Unassigned tasks: ${report.unassignedTasks.length}
-Urgent tasks: ${report.urgentTasks.length}
-Blocked tasks: ${report.blockedTasks.length}
+Total tasks: ${report.totalTasks ?? 0}
+Completed tasks: ${report.completedTasks ?? 0}
+Overdue tasks: ${
+              Array.isArray(report.overdueTasks)
+                ? report.overdueTasks.length
+                : report.overdueTasks ?? 0
+            }
+Unassigned tasks: ${
+              Array.isArray(report.unassignedTasks)
+                ? report.unassignedTasks.length
+                : report.unassignedTasks ?? 0
+            }
+Urgent tasks: ${
+              Array.isArray(report.urgentTasks)
+                ? report.urgentTasks.length
+                : report.urgentTasks ?? 0
+            }
+Blocked tasks: ${
+              Array.isArray(report.blockedTasks)
+                ? report.blockedTasks.length
+                : report.blockedTasks ?? 0
+            }
 
 AI Analysis:
 
-${data.insights}`
-          : data.insights;
+${formatInsights(insights)}`
+          : formatInsights(insights);
 
         setMessages((prev) => [
           ...prev,
           {
             id: Date.now() + 1,
             role: "assistant",
-            content: reportText,
+            content: formatInsights(reportText),
           },
         ]);
       } else {
+        // Normal AI chat
         response = await fetch("/api/assistant/chat", {
           method: "POST",
           headers: {
@@ -175,7 +230,7 @@ ${data.insights}`
           {
             id: Date.now() + 1,
             role: "assistant",
-            content: data.message,
+            content: formatInsights(data.message),
           },
         ]);
       }
@@ -207,6 +262,7 @@ ${data.insights}`
         id: Date.now(),
       },
     ]);
+
     setPrompt("");
   }
 
@@ -217,9 +273,11 @@ ${data.insights}`
           <p className="text-sm text-zinc-500">
             Workspace / AI Assistant
           </p>
+
           <h1 className="mt-2 text-2xl font-semibold text-white">
             AI Assistant
           </h1>
+
           <p className="mt-1 text-sm text-zinc-400">
             Your intelligent workspace companion.
           </p>
@@ -244,6 +302,7 @@ ${data.insights}`
           <p className="text-sm font-medium text-white">
             TeamOS Intelligence
           </p>
+
           <p className="mt-1 text-xs text-zinc-400">
             Workspace-aware AI · Powered by Gemini / Groq
           </p>
@@ -277,16 +336,20 @@ ${data.insights}`
                   <button
                     key={item.title}
                     onClick={() => sendMessage(item.prompt)}
-                    disabled={loading || workspaceLoading || !workspaceId}
+                    disabled={
+                      loading || workspaceLoading || !workspaceId
+                    }
                     className="rounded-xl border border-white/[0.07] bg-[#171822] p-4 text-left hover:border-violet-500/40 disabled:opacity-40"
                   >
                     <Icon
                       size={19}
                       className="mb-3 text-violet-400"
                     />
+
                     <p className="text-sm font-medium text-white">
                       {item.title}
                     </p>
+
                     <p className="mt-1 text-xs text-zinc-500">
                       {item.prompt}
                     </p>
@@ -326,12 +389,14 @@ ${data.insights}`
                     : "bg-violet-600 text-white"
                 }`}
               >
-                {message.content}
+                {formatInsights(message.content)}
 
                 {message.role === "assistant" && (
                   <button
                     onClick={() =>
-                      navigator.clipboard?.writeText(message.content)
+                      navigator.clipboard?.writeText(
+                        formatInsights(message.content)
+                      )
                     }
                     className="mt-2 flex items-center gap-1 text-xs text-zinc-500 hover:text-white"
                   >

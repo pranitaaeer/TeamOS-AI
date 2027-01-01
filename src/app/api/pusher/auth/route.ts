@@ -7,7 +7,6 @@ import { connectDB } from "@/lib/db";
 import WorkspaceMember from "@/models/WorkspaceMember";
 import { pusherServer } from "@/lib/pusher";
 
-export const runtime = "nodejs";
 
 export async function POST(request: NextRequest) {
   try {

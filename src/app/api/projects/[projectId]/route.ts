@@ -9,7 +9,6 @@ import Project from "@/models/Project";
 import Task from "@/models/Task";
 import WorkspaceMember from "@/models/WorkspaceMember";
 
-export const runtime = "nodejs";
 
 interface RouteContext {
   params: Promise<{ projectId: string }>;

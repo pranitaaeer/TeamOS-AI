@@ -285,35 +285,74 @@ export default function DashboardPage() {
     }
   }, []);
 
-  const fetchAIInsights = useCallback(async (workspaceId: string) => {
-    setAiLoading(true);
+ 
+const fetchAIInsights = useCallback(async (workspaceId: string) => {
+  setAiLoading(true);
 
-    try {
-      const response = await fetch("/api/assistant/insights", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ workspaceId }),
-      });
+  try {
+    const response = await fetch("/api/assistant/insights", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ workspaceId }),
+    });
 
-      const data = await response.json();
+    const data = await response.json();
 
-      if (!response.ok) {
-        throw new Error(data.message || "Failed to generate AI insights");
-      }
-
-      const result = getData(data);
-
-      setAiReport(result?.report || "");
-      setAiInsights(Array.isArray(result?.insights) ? result.insights : []);
-    } catch {
-      setAiReport("");
-      setAiInsights([]);
-    } finally {
-      setAiLoading(false);
+    if (!response.ok) {
+      throw new Error(data.message || "Failed to generate AI insights");
     }
-  }, []);
+
+    const result = getData(data);
+
+    // Convert report object into readable text
+    const report = result?.report;
+
+    if (typeof report === "string") {
+      setAiReport(report);
+    } else if (report && typeof report === "object") {
+      setAiReport(
+        Object.entries(report)
+          .map(([key, value]) => {
+            const label = key.replace(/([A-Z])/g, " $1");
+            const readableValue = Array.isArray(value)
+              ? value.length
+              : value ?? 0;
+
+            return `${label}: ${readableValue}`;
+          })
+          .join("\n")
+      );
+    } else {
+      setAiReport("");
+    }
+
+    // Convert insights into an array for rendering
+    const insights = result?.insights;
+
+    if (Array.isArray(insights)) {
+      setAiInsights(insights);
+    } else if (insights && typeof insights === "object") {
+      setAiInsights(
+        Object.entries(insights).map(([key, value]) => ({
+          message: `${key.replace(/([A-Z])/g, " $1")}: ${
+            Array.isArray(value) ? value.length : value ?? 0
+          }`,
+        }))
+      );
+    } else {
+      setAiInsights([]);
+    }
+  } catch (error) {
+    console.error("AI Insights Error:", error);
+    setAiReport("");
+    setAiInsights([]);
+  } finally {
+    setAiLoading(false);
+  }
+}, []);
+
 
   useEffect(() => {
     fetchDashboard();

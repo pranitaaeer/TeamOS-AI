@@ -12,7 +12,6 @@ import { logActivity } from "@/lib/activity";
 import { createNotification } from "@/lib/notifications";
 import { broadcastWorkspaceEvent } from "@/lib/pusher";
 
-export const runtime = "nodejs";
 
 export async function POST(request: NextRequest) {
   try {
