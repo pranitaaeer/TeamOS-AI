@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 
 import { auth } from "@/lib/auth";
 
+export const instant = false;
 export default async function AuthLayout({
   children,
 }: {
