@@ -2,7 +2,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { pusherClient } from "@/lib/pusher-client";
+import { getPusherClient } from "@/lib/pusher-client";
 
 type WorkspaceRealtimeProps = {
   workspaceId: string;
@@ -36,6 +36,10 @@ export function useWorkspaceRealtime({
 }: WorkspaceRealtimeProps) {
   useEffect(() => {
     if (!workspaceId) return;
+
+    const pusherClient = getPusherClient();
+
+    if (!pusherClient) return;
 
     const channelName = `private-workspace-${workspaceId}`;
     const channel = pusherClient.subscribe(channelName);
