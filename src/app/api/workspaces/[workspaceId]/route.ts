@@ -8,7 +8,6 @@ import { connectDB } from "@/lib/db";
 import Workspace from "@/models/Workspace";
 import WorkspaceMember from "@/models/WorkspaceMember";
 
-export const runtime = "nodejs";
 
 interface RouteContext {
   params: Promise<{

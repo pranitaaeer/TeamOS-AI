@@ -10,7 +10,6 @@ import Task from "@/models/Task";
 import WorkspaceMember from "@/models/WorkspaceMember";
 import { generateAIResponse } from "@/lib/ai";
 
-export const runtime = "nodejs";
 
 export async function POST(request: NextRequest) {
   try {

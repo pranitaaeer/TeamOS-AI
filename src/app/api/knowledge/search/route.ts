@@ -12,7 +12,6 @@ import {
   cosineSimilarity,
 } from "@/lib/embeddings";
 
-export const runtime = "nodejs";
 
 export async function POST(request: NextRequest) {
   try {

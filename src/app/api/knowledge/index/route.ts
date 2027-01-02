@@ -13,7 +13,6 @@ import {
   splitIntoChunks,
 } from "@/lib/embeddings";
 
-export const runtime = "nodejs";
 export const maxDuration = 60;
 
 export async function POST(request: NextRequest) {
